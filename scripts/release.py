@@ -6,6 +6,7 @@ import json
 import os
 import re
 import subprocess
+import time
 
 from app_runtime import ROOT
 import maps
@@ -147,25 +148,33 @@ class LaunchFingerprints:
     def fingerprint(self, path, expected=None):
         path = Path(path)
         key = os.path.normcase(str(path.resolve(strict=True)))
-        before = path.stat()
-        stamp = _file_stamp(before)
-        with path.open("rb") as stream:
-            change = _file_change_time(stream, before)
-            identity = stamp + [change]
-            entry = self.checked.get(key, self.cached.get(key))
-            cacheable = before.st_ino != 0 and change is not None
-            if (cacheable and isinstance(entry, list) and len(entry) == 2 and entry[0] == identity
-                    and isinstance(entry[1], str) and re.fullmatch(r"[0-9a-f]{64}", entry[1])
-                    and (expected is None or entry[1] == expected)):
-                result = entry[1]
-            else:
-                result = hashlib.file_digest(stream, "sha256").hexdigest()
-            after = path.stat()
-            if _file_stamp(after) != stamp or _file_change_time(stream, after) != change:
-                raise RuntimeError(f"File changed while checking it. Let its update finish, then retry: {path.name}")
-        if cacheable and (expected is None or result == expected):
-            self.checked[key] = [identity, result]
-        return result
+        entry = self.checked.get(key, self.cached.get(key))
+        for delay in (0, 0.05, 0.15, 0.30):
+            if delay:
+                time.sleep(delay)
+            before = path.stat()
+            stamp = _file_stamp(before)
+            with path.open("rb") as stream:
+                change = _file_change_time(stream, before)
+                identity = stamp + [change]
+                cacheable = before.st_ino != 0 and change is not None
+                if (cacheable and isinstance(entry, list) and len(entry) == 2 and entry[0] == identity
+                        and isinstance(entry[1], str) and re.fullmatch(r"[0-9a-f]{64}", entry[1])
+                        and (expected is None or entry[1] == expected)):
+                    result = entry[1]
+                else:
+                    result = hashlib.file_digest(stream, "sha256").hexdigest()
+                after = path.stat()
+                changed = _file_stamp(after) != stamp or _file_change_time(stream, after) != change
+            if changed:
+                # Retry with a fresh handle and hash after a metadata transition.
+                entry = None
+                self.checked.pop(key, None)
+                continue
+            if cacheable and (expected is None or result == expected):
+                self.checked[key] = [identity, result]
+            return result
+        raise RuntimeError(f"File changed while checking it. Let its update finish, then retry: {path.name}")
 
     def save(self):
         files = self.cached | self.checked
