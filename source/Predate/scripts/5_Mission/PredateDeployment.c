@@ -427,7 +427,6 @@ class PredateDeployment
         for (int index = state.Contacts.Count() - 1; index >= 0; index--)
             if (state.Contacts[index].PlayerId == playerId) state.Contacts.Remove(index);
         session.m_MemoryRestored = false;
-        PredateSignalService.PlayerRedeployed(session);
         RetireOldContact(state.Hunter, state.Observations, session.m_HuntBot, playerId, state.SimulationSeconds, state.HuntReceiver.TargetId == "player-01");
         state.HuntReceiver.Retire("player-01");
         if (session.m_PeerRoster) session.m_PeerRoster.RetirePlayerContact(playerId, state.SimulationSeconds);
@@ -448,6 +447,7 @@ class PredateDeployment
         state.RecentPlayerInsertions.Insert(player.m_PredateDeploymentPosition);
         if (state.RecentPlayerInsertions.Count() > INSERTION_HISTORY_SIZE) state.RecentPlayerInsertions.RemoveOrdered(0);
         player.m_PredateHasDeploymentPosition = true;
+        PredateSignalService.PlayerRedeployed(session, player);
         int savingStarted;
         if (PredateServerDiagnostics.Performance)
         {

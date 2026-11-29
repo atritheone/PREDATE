@@ -150,6 +150,7 @@ class PredateWorldState
     ref array<vector> RecentPlayerInsertions = {};
     int InformationSchema;
     int SignalSchema;
+    ref PredatePulseBroadcast PulseBroadcast = new PredatePulseBroadcast;
     int HunterSchema;
     ref PredateHunterState Hunter;
     ref PredateHuntReceiver HuntReceiver = new PredateHuntReceiver;

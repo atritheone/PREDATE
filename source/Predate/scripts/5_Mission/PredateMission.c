@@ -618,6 +618,7 @@ class PredateSession
         array<Man> players = new array<Man>;
         GetGame().GetPlayers(players);
         bool activePlayer;
+        bool transmitted;
         string activePlayerId;
         PlayerBase activeParticipant;
         foreach (Man man : players)
@@ -669,8 +670,7 @@ class PredateSession
             {
                 PredateOperatorService.PredateNewDeployment(this);
             }
-            PredateSignalService.Tick(this, player, seconds);
-            if (m_PeerRoster) m_PeerRoster.SampleForPlayer(this, player);
+            transmitted = PredateSignalService.Tick(this, player, seconds);
             if (m_Score) m_Score.Tick(player);
             PredatePeerBinding chosen;
             if (m_PeerRoster) chosen = m_PeerRoster.PlayerLock();
@@ -678,7 +678,7 @@ class PredateSession
             if (chosen) selectedTrack = chosen.State.PlayerReceiver;
             bool lostReception = selectedTrack.Selected && selectedTrack.HasLostPlayerReception();
             bool closeApproach = PredatePlayerCloseApproach(player, chosen);
-            if (lostReception || closeApproach != m_HuntSentCloseApproach || player.m_PredateKillNotices.Count() > 0 || player.m_PredateFootprintNotice != "" || m_HuntStateTimer >= 1)
+            if (transmitted || lostReception || closeApproach != m_HuntSentCloseApproach || player.m_PredateKillNotices.Count() > 0 || player.m_PredateFootprintNotice != "" || m_HuntStateTimer >= 1)
             {
                 bool confirmedKill = player.m_PredateKillNotices.Count() > 0;
                 PredateSend(player);
@@ -727,7 +727,7 @@ class PredateSession
         if (activePlayer)
         {
             if (m_PerfStrategy) sectionStart = TickCount(0);
-            PredateHuntRuntime.Tick(this, activeParticipant, activePlayerId);
+            PredateHuntRuntime.Tick(this, activeParticipant, activePlayerId, transmitted);
             if (m_PerfStrategy) m_PerfStrategy.Add(TickCount(sectionStart) * 0.0001);
             PredateSupplyService.Tick(this, activeParticipant);
         }

@@ -149,8 +149,8 @@ class PredateHunterRuntimeTests
         StartedAt = session.m_WorldState.SimulationSeconds;
         PreviousSampleAt = StartedAt;
         PredateSignalService.Select(session, true);
-        PredateSignalService.Tick(session, player, 0);
-        PredateHuntRuntime.Tick(session, player, player.GetIdentity().GetId());
+        bool transmitted = PredateSignalService.Tick(session, player, 0);
+        PredateHuntRuntime.Tick(session, player, player.GetIdentity().GetId(), transmitted);
         Check(session.m_WorldState.Hunter.Mode == "observe" || session.m_WorldState.Hunter.Mode == "evade", "initial pulse requests a lateral observation route");
         Check(bot.GetGroup().GetWaypoints().Count() == 2, "native group receives a terrain-scored route and its goal");
         Check(!bot.PredateTacticalPriority(StartedAt), "initial movement has no visual tactical contact");

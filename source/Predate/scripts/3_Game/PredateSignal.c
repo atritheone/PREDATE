@@ -34,6 +34,74 @@ enum PredatePulseReception
     UNAVAILABLE
 }
 
+class PredatePulseTransmission
+{
+    string OperatorId;
+    int Deployment;
+    vector Origin;
+}
+
+// Server-only snapshot of the last shared radio interval.
+class PredatePulseBroadcast
+{
+    float At = -1;
+    float NextAt = -1;
+    ref array<ref PredatePulseTransmission> Transmissions = {};
+    [NonSerialized()]
+    protected ref map<string, PredatePulseTransmission> m_Index;
+
+    bool Begin(float now)
+    {
+        if (now < NextAt) return false;
+        NextAt += (Math.Floor((now - NextAt) / PredateBearingPulse.INTERVAL) + 1) * PredateBearingPulse.INTERVAL;
+        At = now;
+        Transmissions.Clear();
+        if (m_Index) m_Index.Clear();
+        return true;
+    }
+
+    void Add(string id, int deployment, vector origin)
+    {
+        PredatePulseTransmission transmission = new PredatePulseTransmission;
+        transmission.OperatorId = id;
+        transmission.Deployment = deployment;
+        transmission.Origin = origin;
+        Transmissions.Insert(transmission);
+        if (m_Index) m_Index.Insert(id, transmission);
+    }
+
+    bool Find(string id, int deployment, out vector origin)
+    {
+        if (!m_Index)
+        {
+            m_Index = new map<string, PredatePulseTransmission>;
+            foreach (PredatePulseTransmission transmission : Transmissions)
+                m_Index.Insert(transmission.OperatorId, transmission);
+        }
+        PredatePulseTransmission match = m_Index.Get(id);
+        if (!match || match.Deployment != deployment) return false;
+        origin = match.Origin;
+        return true;
+    }
+
+    bool Valid(float now)
+    {
+        if (!Transmissions || Transmissions.Count() > PredateProtocol.MAX_OPERATORS + 1) return false;
+        if (!PredateInformationMath.Finite(NextAt) || NextAt < 0 || !PredateInformationMath.Finite(At)) return false;
+        if (At == -1) return Transmissions.Count() == 0;
+        if (At < 0 || At > now || NextAt <= At || NextAt > At + PredateBearingPulse.INTERVAL + 0.01) return false;
+        array<string> seen = {};
+        foreach (PredatePulseTransmission item : Transmissions)
+        {
+            if (!item || item.Deployment < 1 || !PredateInformationMath.FiniteVector(item.Origin)) return false;
+            if (item.OperatorId != "player-01" && PredateProtocol.OperatorSlot(item.OperatorId) < 0) return false;
+            if (seen.Find(item.OperatorId) >= 0) return false;
+            seen.Insert(item.OperatorId);
+        }
+        return true;
+    }
+}
+
 class PredateSignalTrack
 {
     string OwnerId;

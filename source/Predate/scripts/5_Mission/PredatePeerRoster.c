@@ -142,6 +142,7 @@ class PredatePeerRoster
             }
             peer.Operator.NormalizeRespawnClock(now, session.m_HuntConfig.OperatorRespawnDelay);
             peer.PlayerReceiver.UseBearingSectors(now);
+            peer.PlayerReceiver.NextPulseAt = session.m_WorldState.PulseBroadcast.NextAt;
             // Keep the saved actors and their state when the player reduces the count.
             // Only the active slots can hold the player's receiver lock.
             if (index >= count - 1) peer.PlayerReceiver.Selected = false;
@@ -355,14 +356,21 @@ class PredatePeerRoster
         return true;
     }
 
-    void SampleForPlayer(PredateSession session, PlayerBase player)
+    void ResetPlayerDeploymentTracks(float now)
+    {
+        // Inactive slots may be re-enabled through a saved hunt edit.
+        foreach (PredatePeerState peer : m_State.Peers)
+            PredateSignalService.ResetPlayerTrackForDeployment(peer.PlayerReceiver, now);
+    }
+
+    void SampleForPlayer(PredateSession session, PlayerBase player, bool transmission)
     {
         float now = session.m_WorldState.SimulationSeconds;
         foreach (PredatePeerBinding peer : m_Bindings)
         {
             PredateSignalTrack track = peer.State.PlayerReceiver;
-            bool sampled = PredateSignalService.SamplePlayerPulse(track, player, peer.Actor, now, session.m_HuntConfig);
-            if (sampled && track.Selected && track.LastSample)
+            bool sampled = PredateSignalService.ListenPlayer(track, player, peer.Actor, peer.State.Operator.Deployment, session.m_WorldState.PulseBroadcast, session.m_HuntConfig);
+            if (transmission && sampled && track.Selected && track.LastSample)
             {
                 peer.State.InterceptedUntil = now + PredateBearingPulse.INTERVAL + 30;
                 if (session.m_Score) session.m_Score.RecordPulse(player, peer.Actor, track.LastSample);
@@ -483,7 +491,6 @@ class PredatePeerRoster
             bool tracksPreviousLife = peer.State.HuntReceiver.TargetId == "player-01";
             PredateDeployment.RetireOldContact(peer.State.Hunter, peer.State.Memory, peer.Actor, playerId, now, tracksPreviousLife);
             peer.State.HuntReceiver.Retire("player-01");
-            peer.State.PlayerReceiver.SetPlayerTracking(false);
         }
     }
 

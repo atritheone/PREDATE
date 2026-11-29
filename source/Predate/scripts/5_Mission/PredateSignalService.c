@@ -73,6 +73,10 @@ class PredateSignalService
         if (!state.HuntReceiver) state.HuntReceiver = new PredateHuntReceiver;
         if (!state.HuntReceiver.Valid(now, s.m_HuntProgress.Operator.Id)) return PredatePersistence.Fail(s, "Invalid private hunt receiver");
         state.PlayerSignal.UseBearingSectors(now);
+        if (!state.PulseBroadcast) state.PulseBroadcast = new PredatePulseBroadcast;
+        if (state.PulseBroadcast.NextAt == -1) state.PulseBroadcast.NextAt = state.PlayerSignal.NextPulseAt;
+        if (!state.PulseBroadcast.Valid(now)) return PredatePersistence.Fail(s, "Invalid pulse broadcast");
+        state.PlayerSignal.NextPulseAt = state.PulseBroadcast.NextAt;
         SyncReceiverProgress(s);
         if (!ValidEnergy(state.PlayerActivity.Energy) || !ValidEnergy(state.BotActivity.Energy)) return PredatePersistence.Fail(s, "Invalid signature activity");
         if (!PredateInformationMath.Finite(state.PlayerInterceptionUntil) || !PredateInformationMath.Finite(state.BotInterceptionUntil) || state.PlayerInterceptionUntil < 0 || state.BotInterceptionUntil < 0)
@@ -211,17 +215,50 @@ class PredateSignalService
         if (!track) return false;
         track.UseBearingSectors(now);
         if (now < track.NextPulseAt) return false;
-        track.BroadcastTime = now;
-        track.NextPulseAt = now + PredateBearingPulse.INTERVAL;
-        vector origin = player.GetPosition();
         vector position;
         bool transmitting = actor && actor.IsAlive();
         if (transmitting) position = actor.GetPosition();
+        RecordPlayerPulse(track, player.GetPosition(), position, transmitting, now, now + PredateBearingPulse.INTERVAL, config);
+        return true;
+    }
+
+    static void RecordPlayerPulse(PredateSignalTrack track, vector origin, vector position, bool transmitting, float at, float next, PredateConfig config)
+    {
+        track.BroadcastTime = at;
+        track.NextPulseAt = next;
         track.Reception = PredateSignalRules.Reception(origin, position, transmitting);
         PredateObservation reading;
         if (track.Reception == PredatePulseReception.BEARING)
-            reading = PredateSignalRules.ReceiverReading(track, origin, position, now, config);
+            reading = PredateSignalRules.ReceiverReading(track, origin, position, at, config);
         track.RecordSample(reading);
+    }
+
+    static bool ListenPlayer(PredateSignalTrack track, PlayerBase player, PlayerBase actor, int deployment, PredatePulseBroadcast broadcast, PredateConfig config)
+    {
+        float at = broadcast.At;
+        track.UseBearingSectors(Math.Max(0, at));
+        track.NextPulseAt = broadcast.NextAt;
+        if (at < 0) return false;
+        vector position;
+        bool transmitting = actor && actor.IsAlive() && broadcast.Find(track.SubjectId, deployment, position);
+        RecordPlayerPulse(track, player.GetPosition(), position, transmitting, at, broadcast.NextAt, config);
+        return true;
+    }
+
+    static bool Transmit(PredateSession s, PlayerBase player, float now)
+    {
+        PredateWorldState state = s.m_WorldState;
+        PredatePulseBroadcast broadcast = state.PulseBroadcast;
+        if (!broadcast.Begin(now)) return false;
+        broadcast.Add("player-01", state.PlayerLife, player.GetPosition());
+        if (s.m_HuntBot && s.m_HuntBot.IsAlive())
+            broadcast.Add(s.m_HuntProgress.Operator.Id, s.m_HuntProgress.Operator.Deployment, s.m_HuntBot.GetPosition());
+        if (s.m_PeerRoster)
+        {
+            foreach (PredatePeerBinding peer : s.m_PeerRoster.m_Bindings)
+                if (peer.Actor && peer.Actor.IsAlive())
+                    broadcast.Add(peer.State.Operator.Id, peer.State.Operator.Deployment, peer.Actor.GetPosition());
+        }
         return true;
     }
 
@@ -298,32 +335,44 @@ class PredateSignalService
         }
     }
 
-    static void Tick(PredateSession s, PlayerBase player, float seconds)
+    static bool Tick(PredateSession s, PlayerBase player, float seconds)
     {
         PredateWorldState state = s.m_WorldState;
         float now = state.SimulationSeconds;
         PredateSignalTrack track = state.PlayerSignal;
-        bool sampled = SamplePlayerPulse(track, player, s.m_HuntBot, now, s.m_HuntConfig);
-        if (sampled && track.Selected && track.LastSample)
+        bool transmitted = Transmit(s, player, now);
+        if (transmitted)
         {
-            state.BotInterceptionUntil = now + PredateBearingPulse.INTERVAL + 30;
-            if (s.m_Score) s.m_Score.RecordPulse(player, s.m_HuntBot, track.LastSample);
+            ListenPlayer(track, player, s.m_HuntBot, s.m_HuntProgress.Operator.Deployment, state.PulseBroadcast, s.m_HuntConfig);
+            if (track.Selected && track.LastSample)
+            {
+                state.BotInterceptionUntil = now + PredateBearingPulse.INTERVAL + 30;
+                if (s.m_Score) s.m_Score.RecordPulse(player, s.m_HuntBot, track.LastSample);
+            }
+            if (s.m_PeerRoster) s.m_PeerRoster.SampleForPlayer(s, player, true);
         }
         SyncReceiverProgress(s);
-        if (!s.m_HuntConfig.EnableSharedSignals) return;
+        if (!s.m_HuntConfig.EnableSharedSignals) return transmitted;
         player.m_PredateSignatureRegistered = true;
         Capture(s);
         if (OperatingEngine(player)) state.PlayerActivity.RecordEngineUse(seconds);
         if (OperatingEngine(s.m_HuntBot)) state.BotActivity.RecordEngineUse(seconds);
         state.PlayerActivity.Advance(seconds);
         state.BotActivity.Advance(seconds);
+        return transmitted;
     }
 
     static void NewDeployment(PredateSession s, bool preserveReceiver = false)
     {
         s.m_WorldState.Hunter = new PredateHunterState;
         s.m_WorldState.Hunter.OwnerId = s.m_HuntProgress.Operator.Id;
-        if (!preserveReceiver) s.m_WorldState.PlayerSignal = Track("player-01", s.m_HuntProgress.Operator.Id);
+        if (!preserveReceiver)
+        {
+            // Development range reset also resets the shared transmission phase.
+            s.m_WorldState.PlayerSignal = Track("player-01", s.m_HuntProgress.Operator.Id);
+            s.m_WorldState.PulseBroadcast = new PredatePulseBroadcast;
+            s.m_WorldState.PulseBroadcast.NextAt = s.m_WorldState.SimulationSeconds;
+        }
         s.m_WorldState.HuntReceiver = new PredateHuntReceiver;
         s.m_WorldState.BotActivity = new PredateSignatureActivity;
         if (!preserveReceiver) s.m_WorldState.PlayerInterceptionUntil = 0;
@@ -331,19 +380,33 @@ class PredateSignalService
         s.m_HuntProgress.HasPulseOrigin = false;
     }
 
-    static void PlayerRedeployed(PredateSession s)
+    static void ResetPlayerTrackForDeployment(PredateSignalTrack track, float nextPulse)
+    {
+        track.SetPlayerTracking(false);
+        track.EverLocked = false;
+        track.LastSample = null;
+        track.History.Clear();
+        track.Reception = PredatePulseReception.WAITING;
+        track.NextPulseAt = nextPulse;
+    }
+
+    static void PlayerRedeployed(PredateSession s, PlayerBase player)
     {
         PredateWorldState state = s.m_WorldState;
-        state.PlayerSignal.SetPlayerTracking(false);
+        PredatePulseBroadcast broadcast = state.PulseBroadcast;
+        ResetPlayerTrackForDeployment(state.PlayerSignal, broadcast.NextAt);
+        ListenPlayer(state.PlayerSignal, player, s.m_HuntBot, s.m_HuntProgress.Operator.Deployment, broadcast, s.m_HuntConfig);
+        if (s.m_PeerRoster)
+        {
+            s.m_PeerRoster.ResetPlayerDeploymentTracks(broadcast.NextAt);
+            s.m_PeerRoster.SampleForPlayer(s, player, false);
+        }
         state.PlayerActivity = new PredateSignatureActivity;
         state.PlayerInterceptionUntil = 0;
         state.BotInterceptionUntil = 0;
-        s.m_HuntProgress.Selected = false;
-        s.m_HuntProgress.HasPulse = false;
-        s.m_HuntProgress.HasPulseOrigin = false;
         s.m_HuntProgress.PulseAge = 0;
-        s.m_HuntProgress.PulseRemaining = 0;
         s.m_HuntProgress.MapRadius = 0;
+        SyncReceiverProgress(s);
     }
 
 }
