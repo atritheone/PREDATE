@@ -105,17 +105,21 @@ class PredatePersistence
         bool livonia = terrainName == "enoch";
         bool sakhal = terrainName == "sakhal";
         bool nasdara = terrainName == "nasdara";
-        bool checkSurfaceInsertion = livonia || sakhal || nasdara;
+        bool lux = terrainName == "lux";
+        bool checkSurfaceInsertion = livonia || sakhal || nasdara || lux;
         if (checkSurfaceInsertion && !s.m_HuntConfig.ExplicitPlayerStart && !s.m_HuntProgress.BotCreated)
         {
             if (livonia) s.m_HuntConfig.PlayerStart = "5400 0 6350";
             else if (sakhal) s.m_HuntConfig.PlayerStart = "9105 0 9735";
+            else if (lux) s.m_HuntConfig.PlayerStart = PredateSpawnPlanner.LuxPlayerStart();
             else s.m_HuntConfig.PlayerStart = "7536 0 9008";
             s.m_HuntConfig.ExplicitPlayerStart = true;
             s.m_HuntConfig.RandomInitialSpawns = true;
         }
-        if (s.m_HuntConfig.ExplicitPlayerStart && s.m_HuntProgress.PlayerPlacementRevision == 0)
+        if ((s.m_HuntConfig.ExplicitPlayerStart || lux) && s.m_HuntProgress.PlayerPlacementRevision == 0)
         {
+            if (lux && !PredateSpawnPlanner.OnLuxMainland(s.m_HuntConfig.PlayerStart))
+                return Fail(s, "The selected spawn must be on the Lux mainland.");
             bool usable;
             if (checkSurfaceInsertion) usable = PredateSpawnPlanner.ExactPlayerSite(s.m_HuntConfig.PlayerStart);
             else usable = PredateSpawnPlanner.PlayerTerrain(s.m_HuntConfig.PlayerStart);

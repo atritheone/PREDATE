@@ -261,9 +261,10 @@ export function OperationSetup({
     ? draft.playerOutfit
     : defaults.playerOutfit
   const terrain = overview.maps.find((item) => item.id === draft.map) ?? overview.maps[0]
+  const mapHelp = terrain.unavailableReason ?? overview.maps.find((item) => item.id === 'lux')?.unavailableReason
   const weather = weatherForTerrain(terrain, draft.weather)
   const lighting = terrainAssets[terrain.id]
-  const times = terrain.id === 'sakhal' || terrain.id === 'nasdara'
+  const times = terrain.id === 'sakhal' || terrain.id === 'nasdara' || terrain.id === 'lux'
     ? [['Dawn', clockLabel(lighting.sunrise)], ['Day', '12:00'], ['Dusk', clockLabel(lighting.sunset)], ['Night', '00:00']]
     : timePresets
   const night = isNightStart(draft.time, draft.map)
@@ -518,13 +519,14 @@ export function OperationSetup({
                 <select
                   id="hunt-map"
                   value={terrain.id}
+                  aria-describedby={mapHelp ? 'map-install-help' : undefined}
                   onChange={(event) => {
                     const selected = overview.maps.find((item) => item.id === event.target.value && item.available)
                     if (selected) changeMap(selected)
                   }}
                 >
                   {overview.maps.map((item) => (
-                    <option key={item.id} value={item.id} disabled={!item.available}>
+                    <option key={item.id} value={item.id} disabled={!item.available} title={item.unavailableReason}>
                       {item.name}
                     </option>
                   ))}
@@ -817,13 +819,13 @@ export function OperationSetup({
           <button type="button" onClick={saveDraft}>
             Save Draft
           </button>
-          <p className="hint" role="status">
+          <p className="hint" id="map-install-help" role="status">
             {saveStatus ||
               (!spawnValid
                 ? 'Enter valid spawn coordinates.'
                 : active && !busy
                   ? 'The current hunt will save and close.'
-                  : '')}
+                  : mapHelp)}
           </p>
           <button className="primary" type="submit" disabled={!valid || busy}>
             Create and Play

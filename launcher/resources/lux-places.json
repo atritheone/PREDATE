@@ -1,0 +1,131 @@
+{
+  "size": 15360,
+  "places": [
+    {
+      "name": "Khong",
+      "x": 3427,
+      "z": 4620,
+      "major": true
+    },
+    {
+      "name": "Napharat",
+      "x": 4265,
+      "z": 14305,
+      "major": true
+    },
+    {
+      "name": "Tengah",
+      "x": 5320,
+      "z": 4320,
+      "major": true
+    },
+    {
+      "name": "Calclua",
+      "x": 9314,
+      "z": 12951,
+      "major": true
+    },
+    {
+      "name": "Sial",
+      "x": 2107,
+      "z": 6682,
+      "major": true
+    },
+    {
+      "name": "Kham",
+      "x": 4725,
+      "z": 7507,
+      "major": false
+    },
+    {
+      "name": "Pakna",
+      "x": 9064,
+      "z": 8342,
+      "major": false
+    },
+    {
+      "name": "Airfield",
+      "x": 3342,
+      "z": 9726,
+      "major": true
+    },
+    {
+      "name": "TOXICO",
+      "x": 6737,
+      "z": 12178,
+      "major": false
+    },
+    {
+      "name": "Phukhea Base",
+      "x": 5542,
+      "z": 11145,
+      "major": false
+    },
+    {
+      "name": "Xaw Island Military",
+      "x": 7096,
+      "z": 5343,
+      "major": false
+    },
+    {
+      "name": "Khu Military",
+      "x": 7386,
+      "z": 10359,
+      "major": false
+    },
+    {
+      "name": "Campus",
+      "x": 7177,
+      "z": 8609,
+      "major": false
+    },
+    {
+      "name": "Rangsiya",
+      "x": 6532,
+      "z": 9000,
+      "major": false
+    },
+    {
+      "name": "Comms",
+      "x": 6166,
+      "z": 13544,
+      "major": false
+    },
+    {
+      "name": "Taosu",
+      "x": 4754,
+      "z": 12720,
+      "major": false
+    },
+    {
+      "name": "Bunker",
+      "x": 8832,
+      "z": 13677,
+      "major": true
+    },
+    {
+      "name": "Naval Base",
+      "x": 2414,
+      "z": 13109,
+      "major": false
+    },
+    {
+      "name": "Sayan Teun",
+      "x": 8280,
+      "z": 6870,
+      "major": false
+    },
+    {
+      "name": "Phun Na",
+      "x": 7875,
+      "z": 4820,
+      "major": false
+    },
+    {
+      "name": "Mount Olawatu",
+      "x": 8000,
+      "z": 11143,
+      "major": false
+    }
+  ]
+}

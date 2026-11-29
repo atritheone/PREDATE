@@ -1,6 +1,9 @@
 """Player insertion choices for a hunt's selected terrain."""
+from functools import cache
 import math
 import random
+
+from app_runtime import ROOT
 import maps
 
 
@@ -71,6 +74,31 @@ NASDARA_PRESETS = {
     "chashme-sabz": ("Chashme Sabz Outskirts", 6960, 12592),
 }
 
+# Based on LuxRedux's mainland player spawn points.
+LUX_PRESETS = {
+    "original": ("PREDATE Starting Area", 6161, 4172),
+    "khong": ("Khong Outskirts", 3422, 4363),
+    "tengah": ("Tengah Outskirts", 5009, 4184),
+    "phun-na": ("Phun Na Outskirts", 7775, 4604),
+    "airfield": ("West Airfield Approach", 2734, 9598),
+    "taosu": ("Taosu Foothills", 4854, 11893),
+    "toxico": ("Toxico Outskirts", 6829, 11921),
+    "calclua": ("Calclua Approach", 8983, 12305),
+}
+
+LUX_REGIONS = (
+    ("khong", "tengah"), ("original", "phun-na"), ("airfield",), ("taosu",),
+    ("toxico",), ("calclua",),
+)
+
+
+@cache
+def lux_mainland_rows():
+    rows = (ROOT / "source" / "Predate" / "data" / "lux-mainland.txt").read_text(encoding="ascii").splitlines()
+    if len(rows) != 256 or any(len(row) != 256 for row in rows):
+        raise RuntimeError("The Lux mainland mask is missing or invalid. Update the PREDATE checkout.")
+    return rows
+
 
 def presets_for(map_id):
     selected = maps.terrain(map_id)
@@ -83,6 +111,8 @@ def presets_for(map_id):
         return NASDARA_PRESETS, (("original", "gard-abad"), ("pesh-kuh", "chashme-sabz"),
                                 ("bagh-e-mir", "no-abad"), ("dashtabad", "marz-e-lut"),
                                 ("dara-e-nur",), ("dahaneh-e-kavir",))
+    if selected.id == "lux":
+        return LUX_PRESETS, LUX_REGIONS
     return PRESETS, REGIONS
 
 
@@ -106,6 +136,11 @@ def validate(selection, map_id=maps.DEFAULT_MAP):
         if any(type(value) not in (int, float) or not 10 < value < selected.size - 10 or not math.isfinite(value)
                for value in (x, z)):
             raise ValueError(f'Both {selected.name} coordinates must be between 10 and {selected.size - 10} metres')
+        if selected.id == "lux":
+            rows = lux_mainland_rows()
+            cell = selected.size / len(rows)
+            if rows[len(rows) - 1 - int(z / cell)][int(x / cell)] != "1":
+                raise ValueError("The selected spawn is outside Lux's mainland. Choose a point on the main island.")
     else:
         raise ValueError(f'Choose a spawn preset or enter {selected.name} coordinates')
 

@@ -2,6 +2,13 @@
 // affect route scores; selecting a route cannot reveal an unseen opponent.
 class PredateRoutePlanner
 {
+    static bool IsLux()
+    {
+        string worldName = GetGame().GetWorldName();
+        worldName.ToLower();
+        return worldName == "lux";
+    }
+
     static bool Snap(vector point, float radius, out vector sampled)
     {
         PGFilter filter = ExpansionPathFilters.GetInstance().m_PathFilter_NoClosedDoors_NoJumpClimb;
@@ -54,6 +61,12 @@ class PredateRoutePlanner
     static bool Plan(vector ownPosition, vector goal, out vector intermediate, PredateHunterState state)
     {
         if (!Land(goal)) return false;
+        return TacticalBend(ownPosition, goal, intermediate, state) || NavmeshDetour(ownPosition, goal, intermediate);
+    }
+
+    protected static bool TacticalBend(vector ownPosition, vector goal, out vector intermediate, PredateHunterState state)
+    {
+        if (!Land(goal)) return false;
         vector forward = goal - ownPosition;
         forward[1] = 0;
         forward.Normalize();
@@ -87,8 +100,7 @@ class PredateRoutePlanner
             bestCost = cost;
             intermediate = candidate;
         }
-        if (bestCost < 1000000) return true;
-        return NavmeshDetour(ownPosition, goal, intermediate);
+        return bestCost < 1000000;
     }
 
     static bool NavmeshDetour(vector start, vector goal, out vector intermediate)
@@ -97,8 +109,7 @@ class PredateRoutePlanner
         if (PredateHunterBrain.Distance(start, goal) > 1200) return false;
         PGFilter filter = ExpansionPathFilters.GetInstance().m_PathFilter_NoJumpClimb;
         array<vector> path = {};
-        if (!GetGame().GetWorld().GetAIWorld().FindPath(start, goal, filter, path)) return false;
-        if (path.Count() < 2 || vector.DistanceSq(path[path.Count() - 1], goal) > 16) return false;
+        if (!CompletePath(start, goal, filter, path)) return false;
         for (int index = 1; index < path.Count() - 1; index++)
         {
             // Ignore the first mesh corners when they are already under this Operator.
@@ -108,6 +119,131 @@ class PredateRoutePlanner
         }
         intermediate = goal;
         return true;
+    }
+
+    protected static bool CompletePath(vector start, vector goal, PGFilter filter, array<vector> path)
+    {
+        if (!GetGame().GetWorld().GetAIWorld().FindPath(start, goal, filter, path)) return false;
+        return path.Count() >= 2 && vector.DistanceSq(path[path.Count() - 1], goal) <= 16;
+    }
+
+    static bool LuxDestination(vector point, out vector destination)
+    {
+        float size = GetGame().GetWorld().GetWorldSize();
+        if (!PredateInformationMath.FiniteVector(point) || point[0] <= 10 || point[2] <= 10 || point[0] >= size - 10 || point[2] >= size - 10) return false;
+        if (Land(point)) point[1] = GetGame().SurfaceY(point[0], point[2]);
+        else point = ExpansionStatic.GetSurfaceRoadPosition(point, RoadSurfaceDetection.CLOSEST);
+        if (!Snap(point, 4, destination)) return false;
+        return Land(destination) || GetGame().GetWaterDepth(destination) <= 0.5;
+    }
+
+    static bool PlanLux(vector start, vector goal, array<vector> waypoints, out bool swimming, PredateHunterState state)
+    {
+        swimming = false;
+        vector bend;
+        if (TacticalBend(start, goal, bend, state))
+        {
+            waypoints.Insert(bend);
+            if (bend != goal) waypoints.Insert(goal);
+            return true;
+        }
+
+        ExpansionPathFilters filters = ExpansionPathFilters.GetInstance();
+        array<vector> path = {};
+        if (!LuxConnectedPath(start, goal, filters.m_PathFilter_NoJumpClimb, path))
+        {
+            path.Clear();
+            if (!LuxConnectedPath(start, goal, filters.m_PathFilter_NoJumpClimb_Swimming, path) && !LuxAlternateShorePath(start, goal, filters, path)) return false;
+            swimming = true;
+        }
+
+        // Follow the native route corners to keep movement on the proven corridor.
+        vector previous = start;
+        for (int index = 1; index < path.Count() - 1; index++)
+        {
+            vector corner = path[index];
+            if (PredateHunterBrain.Distance(previous, corner) <= 12) continue;
+            waypoints.Insert(corner);
+            previous = corner;
+        }
+        waypoints.Insert(goal);
+        return true;
+    }
+
+    protected static bool LuxConnectedPath(vector start, vector goal, PGFilter filter, array<vector> path)
+    {
+        // A native search may stop at a tile boundary. Continue from proven nodes,
+        // and use the path only when it reaches the original goal.
+        vector cursor = start;
+        path.Insert(cursor);
+        array<vector> part = {};
+        float remaining = PredateHunterBrain.Distance(cursor, goal);
+        for (int leg = 0; leg < 6; leg++)
+        {
+            part.Clear();
+            if (!GetGame().GetWorld().GetAIWorld().FindPath(cursor, goal, filter, part) || part.Count() < 2) return false;
+            if (leg > 0 && PredateHunterBrain.Distance(cursor, part[0]) > 12) return false;
+            vector end = part[part.Count() - 1];
+            float left = PredateHunterBrain.Distance(end, goal);
+            bool reached = vector.DistanceSq(end, goal) <= 16;
+            if (!reached && remaining - left < 20) return false;
+            for (int index = 1; index < part.Count(); index++) path.Insert(part[index]);
+            if (reached) return true;
+            cursor = end;
+            remaining = left;
+        }
+        return false;
+    }
+
+    protected static bool LuxAlternateShorePath(vector start, vector goal, ExpansionPathFilters filters, array<vector> path)
+    {
+        if (!Land(start)) return false;
+        bool nearWater;
+        for (int sector = 0; sector < 8; sector++)
+        {
+            vector waterProbe = start + PredateInformationMath.BearingDirection(sector * 45) * 45;
+            if (GetGame().SurfaceIsSea(waterProbe[0], waterProbe[2]) || GetGame().SurfaceIsPond(waterProbe[0], waterProbe[2]))
+            {
+                nearWater = true;
+                break;
+            }
+        }
+        if (!nearWater) return false;
+
+        // A headland may be reachable from the water but have no outgoing swim link.
+        // Probe an alternate nearby entry and require a dry approach before committing.
+        float bearing = PredateMath.Bearing(start, goal);
+        float maximumHeight = GetGame().SurfaceGetSeaLevel() + 12;
+        array<int> turns = {0, -45, 45, -90, 90, -135, 135, 180};
+        array<vector> approach = {};
+        array<vector> crossing = {};
+        int attempts;
+        for (float radius = 30; radius <= 90; radius += 30)
+        {
+            foreach (int turn : turns)
+            {
+                vector point = start + PredateInformationMath.BearingDirection(bearing + turn) * radius;
+                if (!Land(point)) continue;
+                point[1] = GetGame().SurfaceY(point[0], point[2]);
+                if (point[1] > maximumHeight) continue;
+                vector entry;
+                if (!Snap(point, 6, entry) || !Land(entry)) continue;
+                approach.Clear();
+                if (!CompletePath(start, entry, filters.m_PathFilter_NoJumpClimb, approach)) continue;
+
+                attempts++;
+                crossing.Clear();
+                if (LuxConnectedPath(entry, goal, filters.m_PathFilter_NoJumpClimb_Swimming, crossing))
+                {
+                    path.Clear();
+                    path.InsertAll(approach);
+                    path.InsertAll(crossing);
+                    return true;
+                }
+                if (attempts >= 4) return false;
+            }
+        }
+        return false;
     }
 
     static bool PartOfAreaVisible(vector start, vector point, Object observer)

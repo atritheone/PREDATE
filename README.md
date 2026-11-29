@@ -24,7 +24,7 @@ The hunt persists between sessions. Surviving Operators carry their injuries and
 
 ## Highlights
 
-- First-person hunts on Chernarus, Livonia, Sakhal, or Nasdara with 1–100 AI Operators. New hunts default to 100.
+- First-person hunts on Chernarus, Livonia, Sakhal, Nasdara, or Lux with 1–100 AI Operators. New hunts default to 100.
 - Wildlife and infected spawns are disabled. Animals cannot damage the player or Operators.
 - Operators carry rifles ready on patrol. Stamina never drains for the player or Operators, and bullet damage between them is doubled.
 - Weapons, suppressors, and wearable gear keep their condition for the player and Operators. Ammunition and single-use items are still consumed.
@@ -43,9 +43,11 @@ Nearby footprints can be read with a brief look. The combat log reports a foreig
 AI Operators get the same Final Approach cue for their own tracked contact. They pause to look and listen, then walk a short search guided by remembered bearings and anything they see or hear. They keep their normal combat and recovery priorities.
 4. Use **Save and Quit** to save the hunt and stop the local server. Select **Continue** in the launcher to resume it.
 
-Choose Chernarus, Livonia, Sakhal, or Nasdara under **Map** in **New Hunt**, then select a named insertion, let PREDATE pick a random region, or choose exact coordinates on the map. Sakhal requires Frostline and Nasdara requires Badlands on the current Steam account. The launcher greys out DLC maps with missing local files. DayZ checks ownership when you launch a hunt that uses a DLC map. The map is recorded with the hunt, and Continue and Restore Copy use that terrain. Earlier hunts and backups without a map field belong to Chernarus.
+Choose Chernarus, Livonia, Sakhal, Nasdara, or Lux under **Map** in **New Hunt**, then select a named insertion, let PREDATE pick a random region, or choose exact coordinates on the map. Sakhal requires Frostline and Nasdara requires Badlands on the current Steam account. Lux uses Caras’s LuxRedux from the Steam Workshop. The launcher greys out maps with missing local files. DayZ checks ownership when you launch a hunt that uses a DLC map. The map is recorded with the hunt, and Continue and Restore Copy use that terrain. Earlier hunts and backups without a map field belong to Chernarus.
 
-Sakhal hunts start on the main island, with surface insertions for players and Operators. Nasdara spreads surface insertions across the desert, foothills, and settlement outskirts. Both maps use PREDATE's clear weather and disabled survival, wildlife, infected, vehicles, and ambient loot rules.
+Sakhal hunts start on the main island, with surface insertions for players and Operators. Nasdara spreads surface insertions across the desert, foothills, and settlement outskirts. Both maps use PREDATE's disabled survival, wildlife, infected, vehicles, and ambient loot rules.
+
+Lux offers **Dynamic**, **Clear**, **Overcast**, **Rain**, and **Tropical Storm**. Tropical storms bring heavy rain, strong winds, mist, and lightning. The player and Operators deploy and redeploy on the main island. Operators can follow bridges and swim across channels where DayZ's navigation mesh supports a complete route.
 
 Each new hunt shuffles its Operator starting positions. At least one Operator starts 1.5–3.2 km from your insertion, while larger rosters fill regions across the selected map. Dense starting rosters allow Operators to start closer to each other. The 1.5 km separation still applies to player and Operator redeployments.
 
@@ -110,6 +112,8 @@ Subscribe to these six packs in Steam and let their downloads finish. PREDATE se
 | [DayZ Expansion AI](https://steamcommunity.com/sharedfiles/filedetails/?id=2792982069) | `2792982069` |
 | [Better-Snap-Sounds](https://steamcommunity.com/sharedfiles/filedetails/?id=2565724570) | `2565724570` |
 | [Reactive Ragdolls](https://steamcommunity.com/sharedfiles/filedetails/?id=3824364587) | `3824364587` |
+
+Lux needs [LuxRedux](https://steamcommunity.com/sharedfiles/filedetails/?id=3371742728) (item `3371742728`) and [LuxReduxNavmeshFix](https://steamcommunity.com/sharedfiles/filedetails/?id=3822795355) (item `3822795355`). PREDATE loads both packages from Steam when opening a Lux hunt, including items downloaded directly through the Steam client console. The navigation fix provides the DayZ 1.30 navmesh Operators use to move around the island.
 
 Better-Snap-Sounds changes bullet flyby audio. Reactive Ragdolls adds physics-driven falls for players and supported AI Operators. Both apply to new and resumed hunts. If you previously added either pack through **Extra Mods**, setup uses the staged copy without loading it twice.
 

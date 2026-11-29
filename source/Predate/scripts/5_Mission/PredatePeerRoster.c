@@ -190,9 +190,26 @@ class PredatePeerRoster
         }
         else
         {
-            group = eAIGroup.CreateGroup(new eAIFactionRaiders);
             vector position = peer.Start;
+            if (PredateSpawnPlanner.IsLux() && !PredateSpawnPlanner.OnLuxMainland(position))
+            {
+                // Older hunts can contain a planned insertion for an Operator
+                // that has no saved actor. Choose a mainland site before spawning.
+                array<vector> occupied = {session.m_HuntConfig.PlayerStart};
+                if (session.m_HuntBot && session.m_HuntBot.IsAlive()) occupied.Insert(session.m_HuntBot.GetPosition());
+                LivingPositions(occupied);
+                array<Object> exclusions = {};
+                vector site;
+                if (!PredateDeployment.FindInsertion(position, PredateSpawnPlanner.LuxPlayerStart(), record.RecentInsertions, occupied, exclusions, site))
+                {
+                    error = "No mainland insertion for " + record.Id;
+                    return false;
+                }
+                position = site;
+                peer.Start = site;
+            }
             if (record.Deployment == 1) position = session.PredateGround(position);
+            group = eAIGroup.CreateGroup(new eAIFactionRaiders);
             actor = eAIBase.Cast(GetGame().CreateObjectEx("eAI_SurvivorM_Mirek", position, ECE_CREATEPHYSICS | ECE_KEEPHEIGHT | ECE_NOSURFACEALIGN));
             if (actor)
             {

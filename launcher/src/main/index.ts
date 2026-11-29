@@ -282,6 +282,9 @@ async function createWindow(): Promise<void> {
       mapSelectorVisible?: boolean
       livoniaSpawnMap?: boolean
       dlcOptions?: Array<{ id: string; disabled: boolean }>
+      luxDisabled?: boolean
+      luxSpawnMap?: boolean
+      luxWeather?: string[]
       startTime?: boolean
       dayNightCycle?: boolean
       spawnMap?: boolean
@@ -293,9 +296,11 @@ async function createWindow(): Promise<void> {
       displayControls?: boolean
     }> = []
     const launcherPages = ['Continue', 'Profile', 'Settings', 'Backups']
-    const mapAccess = (await backend.overview()).maps
+    const maps = (await backend.overview()).maps
+    const mapAccess = maps
       .filter(({ id }) => id === 'sakhal' || id === 'nasdara')
       .map(({ id, available }) => ({ id, disabled: !available }))
+    const lux = maps.find(({ id }) => id === 'lux')
     for (const [width, height, pages] of [
       [windowSize.width, windowSize.height, launcherPages],
       [windowSize.minWidth, windowSize.minHeight, launcherPages],
@@ -343,11 +348,13 @@ async function createWindow(): Promise<void> {
             features.dlcOptions = Array.from(terrainSelect?.options ?? [])
               .filter(({ value }) => value === 'sakhal' || value === 'nasdara')
               .map(({ value, disabled }) => ({ id: value, disabled }));
+            const lux = terrainSelect?.querySelector('option[value="lux"]');
+            features.luxDisabled = lux?.disabled;
             const mapBounds = terrainSelect?.getBoundingClientRect();
             const huntNameBounds = document.getElementById('operation-name')?.getBoundingClientRect();
             features.mapSelectorVisible = !!mapBounds &&
               document.elementFromPoint(mapBounds.x + mapBounds.width / 2, mapBounds.y + mapBounds.height / 2) === terrainSelect &&
-              Array.from(terrainSelect.options).map(option => option.textContent.trim()).join(',') === 'Chernarus,Livonia,Sakhal,Nasdara' &&
+              Array.from(terrainSelect.options).map(option => option.textContent.trim()).join(',') === 'Chernarus,Livonia,Sakhal,Nasdara,Lux' &&
               !!huntNameBounds && huntNameBounds.bottom < mapBounds.top;
             const chernarusImage = document.querySelector('.map-viewport img')?.src;
             if (terrainSelect?.value === 'chernarusplus') {
@@ -362,6 +369,15 @@ async function createWindow(): Promise<void> {
                 !Array.from(livonia?.options ?? []).some(option => option.value === 'cherno') &&
                 document.getElementById('spawn-x')?.max === '12790' &&
                 livoniaImage?.src !== chernarusImage && !!livoniaImage?.naturalWidth;
+              if (lux && !lux.disabled) {
+                terrainSelect.value = 'lux';
+                terrainSelect.dispatchEvent(new Event('change', { bubbles: true }));
+                await paint();
+                features.luxSpawnMap = document.querySelector('.map-viewport')?.getAttribute('aria-label')?.startsWith('Lux ') &&
+                  document.getElementById('spawn-location')?.value === 'original' &&
+                  document.getElementById('spawn-x')?.max === '15350';
+                features.luxWeather = Array.from(document.querySelectorAll('#operation-weather button')).map(button => button.value);
+              }
               terrainSelect.value = 'chernarusplus';
               terrainSelect.dispatchEvent(new Event('change', { bubbles: true }));
               await paint();
@@ -464,7 +480,7 @@ async function createWindow(): Promise<void> {
       result.navigation.join(',') === 'New Hunt,Profile,Settings,Backups' &&
       result.operationCount > 0 &&
       result.huntLabel === 'Hunt' &&
-      / - (Chernarus|Livonia|Sakhal|Nasdara)$/.test(result.huntValue ?? '') &&
+      / - (Chernarus|Livonia|Sakhal|Nasdara|Lux)$/.test(result.huntValue ?? '') &&
       result.continueVisible &&
       result.imageCount === 1 &&
       result.wordmarkLoaded &&
@@ -501,6 +517,10 @@ async function createWindow(): Promise<void> {
               check.mapSelectorVisible === true &&
               check.livoniaSpawnMap === true &&
               JSON.stringify(check.dlcOptions) === JSON.stringify(mapAccess) &&
+              lux && check.luxDisabled === !lux.available &&
+              (!lux.available ||
+                (check.luxSpawnMap === true &&
+                  check.luxWeather?.join(',') === lux.weatherOptions.map(({ id }) => id).join(','))) &&
               check.defaultSpawn === 'original' &&
               check.defaultSpawnLabel === 'PREDATE Starting Area' &&
               check.classicSpawnGroup === 'Classic Spawns' &&

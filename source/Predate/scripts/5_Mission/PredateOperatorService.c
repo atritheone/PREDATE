@@ -227,8 +227,11 @@ class PredateOperatorService
         int year, month, day, hour, minute;
         GetGame().GetWorld().GetDate(year, month, day, hour, minute);
         WorldData lighting = GetGame().GetMission().GetWorldData();
+        float sunrise = lighting.GetApproxSunriseTime(month);
+        float sunset = lighting.GetApproxSunsetTime(month);
+        if (sunrise < 0 || sunset > 24 || sunrise >= sunset) return GetGame().GetWorld().IsNight();
         float time = hour + minute / 60.0;
-        return time < lighting.GetApproxSunriseTime(month) || time >= lighting.GetApproxSunsetTime(month);
+        return time < sunrise || time >= sunset;
     }
 
     static bool IsNightScopeClass(string name)
@@ -488,7 +491,7 @@ class PredateOperatorService
             }
             else
             {
-                if (s.m_HuntConfig.RandomInitialSpawns || s.m_HuntConfig.ExplicitPlayerStart || s.m_HuntConfig.EnableOperatorRespawns || s.m_HuntConfig.OpponentCount >= 6)
+                if (s.m_HuntConfig.RandomInitialSpawns || s.m_HuntConfig.ExplicitPlayerStart || s.m_HuntConfig.EnableOperatorRespawns || s.m_HuntConfig.OpponentCount >= 6 || PredateSpawnPlanner.IsLux())
                 {
                     array<vector> occupied = {s.m_HuntConfig.PlayerStart};
                     vector insertion;
@@ -524,7 +527,8 @@ class PredateOperatorService
             }
             if (s.m_HuntProgress.BotPlacementRevision < 1)
             {
-                s.m_HuntBot.SetPosition(s.PredateGround(s.m_HuntConfig.BotStart));
+                if (!restoring || !PredateSpawnPlanner.IsLux())
+                    s.m_HuntBot.SetPosition(s.PredateGround(s.m_HuntConfig.BotStart));
                 s.m_HuntProgress.BotPlacementRevision = 1;
             }
         }
@@ -571,6 +575,7 @@ class PredateOperatorService
     static void PredateResetHunt(PredateSession s, PlayerBase player)
     {
         if (!s.m_Development || !s.m_HuntReady || s.m_HuntError != "" || s.m_PeerRoster) return;
+        if (PredateSpawnPlanner.IsLux() && (!PredateSpawnPlanner.PlayerTerrain(s.m_HuntConfig.BotStart) || !PredateSpawnPlanner.PlayerTerrain(s.m_HuntConfig.PlayerStart))) return;
         if (s.m_HuntProgress.Defeated) PredateNewDeployment(s);
         if (!s.m_HuntBot || !s.m_HuntBot.IsAlive()) return;
         s.m_HuntBot.SetPosition(s.PredateGround(s.m_HuntConfig.BotStart));

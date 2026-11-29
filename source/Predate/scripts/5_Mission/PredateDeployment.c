@@ -281,7 +281,7 @@ class PredateDeployment
         if (occupied.Count() > 30 && FindInsertionAtSpacing(origin, initial, previous, population, exclusions, 1250, site)) return true;
         if (occupied.Count() <= 65) return false;
         if (FindInsertionAtSpacing(origin, initial, previous, population, exclusions, 1000, site)) return true;
-        return PredateSpawnPlanner.IsSakhal() && FindInsertionAtSpacing(origin, initial, previous, population, exclusions, 650, site);
+        return (PredateSpawnPlanner.IsSakhal() || PredateSpawnPlanner.IsLux()) && FindInsertionAtSpacing(origin, initial, previous, population, exclusions, 650, site);
     }
 
     static bool FindInsertionAtSpacing(vector origin, vector initial, array<vector> previous, PredateInsertionPopulation population, array<Object> exclusions, float minimumDistance, out vector site)
@@ -395,7 +395,7 @@ class PredateDeployment
         int redeployStarted;
         if (PredateServerDiagnostics.Performance) redeployStarted = TickCount(0);
 
-        if (!player.m_PredateNativeInsertion)
+        if (!player.m_PredateNativeInsertion || (PredateSpawnPlanner.IsLux() && !PredateSpawnPlanner.OnLuxMainland(player.GetPosition())))
         {
             vector insertion;
             player.m_PredateSpawnRejected = !StartPosition(session, player, insertion);

@@ -27,12 +27,14 @@ def validate_paths(values):
         seen.add(resolved)
 
 
-def capture(values, cache=None, expected=None):
+def capture(values, cache=None, expected=None, *, terrain=None):
     validate_paths(values)
+    workshop = release.workshop_terrain_paths(terrain, values)[0] if terrain and terrain.workshop_id else None
     mods = []
     expected_mods = expected.get('mods', []) if expected else []
     for index, value in enumerate(values):
         base = Path(value).resolve()
+        mission = set(terrain.workshop_mission_files(base)) if base == workshop else set()
         previous = expected_mods[index]['files'] if index < len(expected_mods) else {}
         files = {}
         for path in sorted(base.rglob('*')):
@@ -40,7 +42,7 @@ def capture(values, cache=None, expected=None):
             relative = path.relative_to(base)
             runtime = (relative.parts[0].casefold() in {'addons', 'keys'} and path.suffix.lower() in {'.pbo', '.bisign', '.bikey'})
             descriptor = len(relative.parts) == 1 and path.name.casefold() in {'mod.cpp', 'meta.cpp'}
-            if not runtime and not descriptor: continue
+            if not runtime and not descriptor and path not in mission: continue
             path_key = relative.as_posix()
             if cache:
                 files[path_key] = cache.fingerprint(path, previous.get(path_key))
@@ -54,7 +56,7 @@ def capture(values, cache=None, expected=None):
     return {'schema': 1, 'mods': mods}
 
 
-def verify(values, expected, cache=None):
+def verify(values, expected, cache=None, *, terrain=None):
     if expected is not None:
         if not isinstance(expected, dict) or expected.get('schema') != 1 or not isinstance(expected.get('mods'), list):
             raise ValueError('Unsupported operation mod record; the saved world was retained')
@@ -63,7 +65,8 @@ def verify(values, expected, cache=None):
             raise ValueError('Invalid operation mod record; the saved world was retained')
     # Older hunts may have selected a Workshop copy of a now-required mod.
     # Verify its saved fingerprint against the staged copy used at launch.
-    actual = capture([str(release.installed_realism_mod(value) or value) for value in values], cache, expected)
+    actual = capture([str(release.installed_realism_mod(value) or value) for value in values],
+                     cache, expected, terrain=terrain)
     if expected is None:
         # Legacy operations have no earlier content record to compare against.
         return actual

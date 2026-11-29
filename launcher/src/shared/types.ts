@@ -13,6 +13,7 @@ const huntMaps = {
   enoch: 'Livonia',
   sakhal: 'Sakhal',
   nasdara: 'Nasdara',
+  lux: 'Lux',
 } as const
 export type HuntMap = keyof typeof huntMaps
 export function isHuntMap(map: unknown): map is HuntMap {
@@ -25,6 +26,7 @@ export type HuntTerrain = {
   name: string
   size: number
   available: boolean
+  unavailableReason?: string
   spawnPoints: SpawnPoint[]
   weatherOptions: WeatherOption[]
 }

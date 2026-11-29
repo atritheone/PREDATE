@@ -2,6 +2,7 @@ modded class eAIBase
 {
     bool m_PredateStrategicControl;
     bool m_PredateRouteActive;
+    bool m_PredateRouteSwimming;
     int m_PredateAppliedGoal = -1;
     int m_PredateLookStep;
     int m_PredateNextLookAt;
@@ -204,7 +205,15 @@ modded class eAIBase
         m_PredateAppliedGoal = -1;
         m_PredateWatchUntil = 0;
         m_PredateGlanceUntil = 0;
+        PredateSetRouteSwimming(false);
         GetGroup().ClearWaypoints();
+    }
+
+    void PredateSetRouteSwimming(bool swimming)
+    {
+        if (m_PredateRouteSwimming == swimming) return;
+        m_PredateRouteSwimming = swimming;
+        GetGroup().EnableSwimming(swimming);
     }
 
     void PredateApplyRoute(PredateHunterState state)
@@ -224,39 +233,46 @@ modded class eAIBase
         group.SetWaypointBehaviour(eAIWaypointBehavior.HALT);
         m_eAI_PositionOverrideTimeout = 0;
         eAI_LeaveCover();
+        bool swimming;
         if (state.HasGoal)
         {
             vector destination = state.RouteDestination();
-            float size = GetGame().GetWorld().GetWorldSize();
-            bool legal = destination[0] > 10 && destination[2] > 10 && destination[0] < size - 10 && destination[2] < size - 10;
-            if (legal) legal = !GetGame().SurfaceIsSea(destination[0], destination[2]) && !GetGame().SurfaceIsPond(destination[0], destination[2]);
-            if (legal)
+            array<vector> route = {};
+            vector snappedGoal;
+            vector ownPosition = GetPosition();
+            bool legal;
+            if (PredateRoutePlanner.IsLux())
+            {
+                legal = PredateRoutePlanner.LuxDestination(destination, snappedGoal);
+                if (legal) legal = PredateRoutePlanner.PlanLux(ownPosition, snappedGoal, route, swimming, state);
+            }
+            else if (PredateRoutePlanner.Land(destination))
             {
                 destination[1] = GetGame().SurfaceY(destination[0], destination[2]);
-                vector snappedGoal;
-                if (PredateRoutePlanner.Snap(destination, 4, snappedGoal)) destination = snappedGoal;
-                else legal = false;
+                vector intermediate;
+                legal = PredateRoutePlanner.Snap(destination, 4, snappedGoal);
+                if (legal) legal = PredateRoutePlanner.Plan(ownPosition, snappedGoal, intermediate, state);
+                if (legal)
+                {
+                    route.Insert(intermediate);
+                    if (intermediate != snappedGoal) route.Insert(snappedGoal);
+                }
             }
             if (legal)
             {
-                vector intermediate;
-                vector ownPosition = GetPosition();
-                if (PredateRoutePlanner.Plan(ownPosition, destination, intermediate, state))
-                {
-                    group.AddWaypoint(intermediate);
-                    if (intermediate != destination) group.AddWaypoint(destination);
-                    group.SetCurrentWaypoint(intermediate);
-                    eAI_ResetPathfinding();
-                }
-                else legal = false;
+                PredateSetRouteSwimming(swimming);
+                foreach (vector waypoint : route) group.AddWaypoint(waypoint);
+                group.SetCurrentWaypoint(route[0]);
+                eAI_ResetPathfinding();
             }
-            if (!legal)
+            else
             {
                 m_PredateRouteActive = false;
                 // If this detour cannot be planned, let the stall timer try the other side.
                 if (!state.HasDetour) PredateHunterBrain.Hold(state, "reassess", "Proposed route leaves traversable map terrain");
             }
         }
+        if (!m_PredateRouteActive) PredateSetRouteSwimming(false);
         m_PredateAppliedGoal = state.GoalRevision;
         if (PredateServerDiagnostics.TraceOperators)
             Print("[PredateHunter] " + state.Mode + "; reason=" + state.Reason + "; evidence=" + state.EvidenceKey + "; goalRevision=" + state.GoalRevision + "; goal=" + state.Goal + "; operator=" + state.OwnerId + "; simulation=" + m_PredateSimulationTime + "; detour=" + state.HasDetour + "; previousRevision=" + previousRevision + "; actor=" + this + "; " + PredateRouteDiagnostic());
@@ -328,6 +344,9 @@ modded class eAIState_TraversingWaypoints
         eAIGroup group = unit.GetGroup();
         if (unit.m_PredateRouteActive && group)
         {
+            // Expansion may turn off swimming while an accepted swim route is still inland.
+            if (unit.m_PredateStrategicControl && unit.m_PredateRouteSwimming)
+                unit.GetPathFinding().EnableSwimming(true, false);
             array<vector> waypoints = group.GetWaypoints();
             int index = group.m_CurrentWaypointIndex;
             if (index >= 0 && index < waypoints.Count() - 1)

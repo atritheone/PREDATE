@@ -10,10 +10,13 @@ class PredateWeather
             case "clear":
             case "overcast":
                 return true;
-            case "fog":
             case "rain":
+                return terrain == "chernarusplus" || terrain == "enoch" || terrain == "lux";
+            case "fog":
             case "thunderstorm":
                 return terrain == "chernarusplus" || terrain == "enoch";
+            case "tropical-storm":
+                return terrain == "lux";
             case "snow":
             case "blizzard":
                 return terrain == "sakhal";
@@ -73,6 +76,13 @@ class PredateWeather
                 overcast = 0.96;
                 rain = 0.90;
                 wind = 11;
+                lightning = 1;
+                break;
+            case "tropical-storm":
+                overcast = 1;
+                fog = 0.10;
+                rain = 1;
+                wind = 15;
                 lightning = 1;
                 break;
             case "snow":
@@ -246,7 +256,7 @@ class PredateWeather
         Weather weather = GetGame().GetWeather();
         Sandstorm dust = weather.GetSandstorm();
         bool sandstorm = dust && dust.IsActive();
-        bool lightning = preset == "thunderstorm";
+        bool lightning = preset == "thunderstorm" || preset == "tropical-storm";
         float nextOvercast = weather.GetOvercast().GetNextChange();
         float now = weather.GetTime();
         string message = "[PredateWeather] phase=" + phase + " preset=" + preset + " frozen=" + weather.GetWeatherUpdateFrozen();

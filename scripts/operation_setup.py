@@ -24,6 +24,7 @@ MAP_WEATHER = {
     "enoch": TEMPERATE_WEATHER,
     "sakhal": (("snow", "Snow"), ("blizzard", "Blizzard")),
     "nasdara": (("high-wind", "High Wind"),),
+    "lux": (("rain", "Rain"), ("tropical-storm", "Tropical Storm")),
 }
 
 

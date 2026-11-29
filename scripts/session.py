@@ -11,7 +11,6 @@ import time
 import uuid
 
 import platform_win
-import mod_presets
 import maps
 import dlc_access
 import session_store as store
@@ -25,7 +24,7 @@ from app_runtime import ROOT, command as helper_command, saves_directory
 RUNTIME = ROOT / "session-runtime"
 STATUS = RUNTIME / "status.json"
 MANAGER = RUNTIME / "manager.json"
-OPERATION_SETUP_VERSION = 12
+OPERATION_SETUP_VERSION = 13
 DELETE_SAVE_VERSION = 1
 PLAY_TIME_CHECKPOINT_SECONDS = 30
 STATUS_HEARTBEAT_SECONDS = 2
@@ -67,6 +66,10 @@ def request(action, **values):
         if world.diagnostic_runtime(): required["game_runtime"] = world.runtime_name()
     if action == "new" and ("setup" in values or "map" in values):
         required["operation_setup_version"] = OPERATION_SETUP_VERSION
+    elif action == "continue":
+        profile = values.get("profile") or store.preferences()["selected_world"]
+        if profile and maps.operation_terrain(store.metadata(profile)).workshop_id:
+            required["operation_setup_version"] = OPERATION_SETUP_VERSION
     elif action == "delete":
         required["delete_save_version"] = DELETE_SAVE_VERSION
     if required:
@@ -171,10 +174,8 @@ class Supervisor:
 
     def configure(self, profile, validate=True):
         world.select_profile(profile)
-        if not validate: return
-        verified = store.verify_operation_mods(profile)
-        world.MODS.extend(Path(mod["path"]) for mod in verified["mods"] if Path(mod["path"]) not in world.MODS)
-        mod_presets.install_keys(verified, world.SERVER / 'keys')
+        if validate:
+            world.configure_operation_mods(profile)
 
     def client_alive(self):
         return bool(self.client and world.process_identity(self.client["pid"]) == self.client)

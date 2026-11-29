@@ -23,6 +23,7 @@ import uuid
 import os
 from xml.etree import ElementTree
 import maps
+import release
 
 from app_runtime import ROOT, command as helper_command, saves_directory, spawn, spawn_server
 from platform_win import private_server_desktop
@@ -45,6 +46,10 @@ PROFILE_NAME = "main"
 SCENARIO = None
 CONFIG = ROOT / "serverDZ.cfg"
 MODS = [ROOT / "mods" / name for name in (*DEPENDENCIES, "@Predate")]
+
+
+class WorkshopMissionInputError(RuntimeError):
+    pass
 
 
 def diagnostic_runtime():
@@ -109,9 +114,26 @@ def stable_fallback():
     return selection.exists() and json.loads(selection.read_text()).get("main") == "baseline"
 
 
+def configure_operation_mods(profile):
+    from mod_presets import install_keys
+    from session_store import verify_operation_mods
+
+    verified = verify_operation_mods(profile)
+    install_keys(verified, SERVER / "keys")
+    workshop = release.workshop_terrain_paths(TERRAIN, (entry["path"] for entry in verified["mods"]))
+    ordered = [path for path in workshop if path not in MODS]
+    MODS[len(DEPENDENCIES):len(DEPENDENCIES)] = ordered
+    for entry in verified["mods"]:
+        mod = Path(entry["path"])
+        if mod not in MODS:
+            MODS.append(mod)
+
+
 def launch_mods():
     import quad_nod_shadows
 
+    if any(path not in MODS for path in release.workshop_terrain_paths(TERRAIN, MODS)):
+        configure_operation_mods(PROFILE_NAME)
     mods = list(MODS)
     buca_addons = {
         "buca_essentials.pbo", "buca_weapons.pbo", "buca_weapons2.pbo",
@@ -133,20 +155,50 @@ def existing_profiles():
     return ["main"] + sorted(p.name for p in saves_directory(ROOT).glob("*")
                              if p.is_dir() and (p / "settings.local.json").exists())
 
-def native_mission_inputs():
-    manifest = ROOT / "source" / "mission" / TERRAIN.base_manifest
-    if not manifest.is_file():
-        raise RuntimeError(f"{TERRAIN.name} mission input lock is missing. Update the PREDATE checkout.")
-    base = json.loads(manifest.read_text())
-    native = SERVER / "mpmissions" / TERRAIN.native_mission
-    for rel, expected in base.items():
-        original = native / rel
-        if not original.is_file() or hashlib.sha256(original.read_bytes()).hexdigest() != expected:
-            raise RuntimeError(f"{TERRAIN.name} mission input is missing or changed: {rel}. Verify the DayZ Server installation.")
+def workshop_mission_inputs(workshop_lock):
+    metadata = WORLD / "operation.json"
+    if workshop_lock is None and metadata.is_file():
+        workshop_lock = json.loads(metadata.read_text(encoding="utf-8")).get("mod_lock")
+    records = (workshop_lock or {}).get("mods", [])
+    preferred = [entry["path"] for entry in records]
+    issue = release.workshop_terrain_issue(TERRAIN, preferred)
+    if issue:
+        raise WorkshopMissionInputError(issue)
+    package = release.workshop_terrain_paths(TERRAIN, preferred)[0]
+    native = TERRAIN.workshop_mission(package)
+    files = {path.relative_to(native).as_posix().casefold(): path for path in TERRAIN.workshop_mission_files(package)}
+    if workshop_lock is None and not metadata.is_file():
+        return native, {name: release.digest(path) for name, path in files.items()}
+    prefix = native.relative_to(package).as_posix().casefold() + "/"
+    recorded = next((entry["files"] for entry in records
+                     if Path(entry["path"]) == package), {})
+    base = {name.casefold().removeprefix(prefix): sha for name, sha in recorded.items()
+            if name.casefold().startswith(prefix)}
+    if base.keys() != files.keys():
+        raise WorkshopMissionInputError(f"LuxRedux mission files differ from this {TERRAIN.name} hunt's Workshop record.")
     return native, base
 
 
-def install_mission():
+def native_mission_inputs(workshop_lock=None):
+    if TERRAIN.workshop_id:
+        native, base = workshop_mission_inputs(workshop_lock)
+        repair = "Restore the hunt's recorded Workshop version."
+    else:
+        manifest = ROOT / "source" / "mission" / TERRAIN.base_manifest
+        if not manifest.is_file():
+            raise RuntimeError(f"{TERRAIN.name} mission input lock is missing. Update the PREDATE checkout.")
+        base = json.loads(manifest.read_text())
+        native = SERVER / "mpmissions" / TERRAIN.native_mission
+        repair = "Verify the DayZ Server installation."
+    for rel, expected in base.items():
+        original = native / rel
+        if not original.is_file() or hashlib.sha256(original.read_bytes()).hexdigest() != expected:
+            error = WorkshopMissionInputError if TERRAIN.workshop_id else RuntimeError
+            raise error(f"{TERRAIN.name} mission input is missing or changed: {rel}. {repair}")
+    return native, base
+
+
+def install_mission(workshop_lock=None):
     """Copy authored mission files only. Native and Expansion saves are never inputs."""
     if running():
         raise RuntimeError(f"Stop {PROFILE_NAME} before updating its mission.")
@@ -154,24 +206,31 @@ def install_mission():
         print("Main retains the previous prototype mission while Milestone A is under validation.", flush=True)
         return
     source = ROOT / "source" / "mission" / "template"
-    native, base = native_mission_inputs()
+    native, base = native_mission_inputs(workshop_lock)
     for rel, expected in base.items():
         original = native / rel
         target = MISSION / rel
+        if TERRAIN.workshop_id:
+            contents = original.read_bytes()
+            if hashlib.sha256(contents).hexdigest() != expected:
+                raise WorkshopMissionInputError(f"{TERRAIN.name} mission input changed during setup: {rel}.")
         if TERRAIN.id != maps.DEFAULT_MAP and rel == "db/events.xml":
-            events = ElementTree.parse(original)
-            for event in events.getroot().findall("event"):
+            events = ElementTree.fromstring(contents) if TERRAIN.workshop_id else ElementTree.parse(original).getroot()
+            for event in events.findall("event"):
                 if event.attrib.get("name") == "Player":
                     continue
                 for field in ("active", "nominal", "min", "max"):
                     element = event.find(field)
                     if element is not None: element.text = "0"
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(ElementTree.tostring(events.getroot(), encoding="utf-8", xml_declaration=True))
+            target.write_bytes(ElementTree.tostring(events, encoding="utf-8", xml_declaration=True))
             continue
         if not target.exists() or hashlib.sha256(target.read_bytes()).hexdigest() != expected:
             target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(original, target)
+            if TERRAIN.workshop_id:
+                target.write_bytes(contents)
+            else:
+                shutil.copy2(original, target)
     for path in source.rglob("*"):
         if not path.is_file():
             continue
@@ -263,7 +322,7 @@ def control(action):
     return sequence
 
 
-def setup():
+def setup(workshop_lock=None):
     if SETTINGS.exists():
         print("Existing world retained. Setup already complete.", flush=True)
         return
@@ -275,7 +334,7 @@ def setup():
         raise RuntimeError("Mission already exists without settings; inspect before continuing.")
     PROFILE.mkdir(parents=True, exist_ok=True)
     STORAGE.mkdir(parents=True, exist_ok=True)
-    install_mission()
+    install_mission(workshop_lock)
     private = {"join_password": secrets.token_hex(12)}
     SETTINGS.parent.mkdir(parents=True, exist_ok=True)
     SETTINGS.write_text(json.dumps(private, indent=2), encoding="utf-8")
@@ -418,12 +477,12 @@ def managed_server_config(config, diagnostics=False):
 
 def start(session_id=None, progress=None, cancelled=None, on_started=None,
           diagnostics=None):
-    import release
     import workshop_lasers
     release.verify(launch=True)
     if TERRAIN.dlc:
         release.verify_terrain(TERRAIN, CLIENT, SERVER)
-    native_mission_inputs()
+    if not TERRAIN.workshop_id:
+        native_mission_inputs()
     mods = launch_mods()
     workshop_lasers.verify_launch(mods)
     setup()

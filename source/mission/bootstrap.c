@@ -10,8 +10,8 @@ void main()
 	int reset_month = 9, reset_day = 20;
 	string terrain = GetGame().GetWorldName();
 	terrain.ToLower();
-	// The generated DLC server configuration selects its native season.
-	if (terrain == "sakhal" || terrain == "nasdara") return;
+	// These terrains use the date selected by the generated server configuration.
+	if (terrain == "sakhal" || terrain == "nasdara" || terrain == "lux") return;
 	GetGame().GetWorld().GetDate(year, month, day, hour, minute);
 
 	if ((month == reset_month) && (day < reset_day))

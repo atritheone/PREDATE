@@ -6,6 +6,7 @@ class PredateSpawnRegion
 class PredateSpawnPlanner
 {
     static ref array<string> s_SakhalLand;
+    static ref array<string> s_LuxLand;
     static ref array<vector> s_SakhalReserveSites = {"5055 0 10215", "13995 0 12120", "10875 0 6465"};
 
     static bool IsSakhal()
@@ -15,6 +16,18 @@ class PredateSpawnPlanner
         return terrain == "sakhal";
     }
 
+    static bool IsLux()
+    {
+        string terrain = GetGame().GetWorldName();
+        terrain.ToLower();
+        return terrain == "lux";
+    }
+
+    static vector LuxPlayerStart()
+    {
+        return Vector(6161, 0, 4172);
+    }
+
     static bool LeavesSakhalReserve(vector point)
     {
         foreach (vector site : s_SakhalReserveSites)
@@ -22,31 +35,49 @@ class PredateSpawnPlanner
         return true;
     }
 
-    static bool OnSakhalMainland(vector point)
+    protected static array<string> LoadMainland(string filename)
     {
-        if (!s_SakhalLand)
+        array<string> rows = {};
+        FileHandle mask = OpenFile(filename, FileMode.READ);
+        if (mask)
         {
-            s_SakhalLand = {};
-            FileHandle mask = OpenFile("Predate/data/sakhal-mainland.txt", FileMode.READ);
-            if (mask)
-            {
-                string row;
-                while (FGets(mask, row) > 0) s_SakhalLand.Insert(row);
-                CloseFile(mask);
-            }
+            string row;
+            while (FGets(mask, row) > 0) rows.Insert(row);
+            CloseFile(mask);
         }
+        return rows;
+    }
+
+    protected static bool OnMainland(vector point, array<string> rows)
+    {
         const int grid = 256;
+        if (!rows || rows.Count() != grid || !PredateInformationMath.FiniteVector(point)) return false;
         float cell = GetGame().GetWorld().GetWorldSize() / (grid * 1.0);
         int east = Math.Floor(point[0] / cell);
         int north = grid - 1 - Math.Floor(point[2] / cell);
-        if (s_SakhalLand.Count() != grid || east < 0 || east >= grid || north < 0 || north >= grid) return false;
-        return s_SakhalLand[north].Length() >= grid && s_SakhalLand[north].Substring(east, 1) == "1";
+        if (east < 0 || east >= grid || north < 0 || north >= grid) return false;
+        return rows[north].Length() >= grid && rows[north].Substring(east, 1) == "1";
+    }
+
+    static bool OnSakhalMainland(vector point)
+    {
+        if (!s_SakhalLand) s_SakhalLand = LoadMainland("Predate/data/sakhal-mainland.txt");
+        return OnMainland(point, s_SakhalLand);
+    }
+
+    static bool OnLuxMainland(vector point)
+    {
+        if (!s_LuxLand) s_LuxLand = LoadMainland("Predate/data/lux-mainland.txt");
+        return OnMainland(point, s_LuxLand);
     }
 
     static bool PlayerTerrain(vector point)
     {
         if (!PredateInformationMath.FiniteVector(point) || !PredateRoutePlanner.Land(point)) return false;
-        if (IsSakhal() && !OnSakhalMainland(point)) return false;
+        string terrain = GetGame().GetWorldName();
+        terrain.ToLower();
+        if (terrain == "sakhal" && !OnSakhalMainland(point)) return false;
+        if (terrain == "lux" && !OnLuxMainland(point)) return false;
         return GetGame().SurfaceGetNormal(point[0], point[2])[1] >= 0.75;
     }
 
@@ -136,11 +167,15 @@ class PredateSpawnPlanner
         if (session.m_HuntConfig.OpponentCount > 30) spacing = 1250;
         if (session.m_HuntConfig.OpponentCount > 65) spacing = 1000;
         bool sakhal = IsSakhal();
-        bool compactRoster = GetGame().GetWorld().GetWorldSize() < 14000 && session.m_HuntConfig.OpponentCount > 30;
+        bool lux = IsLux();
+        bool compactTerrain = lux || GetGame().GetWorld().GetWorldSize() < 14000;
+        bool compactRoster = compactTerrain && session.m_HuntConfig.OpponentCount > 30;
         if (sakhal && session.m_HuntConfig.OpponentCount > 12) compactRoster = true;
         if (compactRoster) spacing *= 0.84;
         if (sakhal && session.m_HuntConfig.OpponentCount > 65) spacing = 570;
-        for (int attempt = 0; attempt < 3; attempt++)
+        int attempts = 3;
+        if (lux && session.m_HuntConfig.OpponentCount > 65) attempts = 4;
+        for (int attempt = 0; attempt < attempts; attempt++)
         {
             array<vector> reserved = {};
             reserved.InsertAll(occupied);
@@ -191,8 +226,9 @@ class PredateSpawnPlanner
         float worldSize = GetGame().GetWorld().GetWorldSize() - 60;
         float width = 2600;
         int samples = 26;
-        if (IsSakhal()) samples = 60;
-        bool reserve = IsSakhal() && session.m_HuntConfig.OpponentCount > 65;
+        bool sakhal = IsSakhal();
+        if (sakhal || IsLux()) samples = 60;
+        bool reserve = sakhal && session.m_HuntConfig.OpponentCount > 65;
         for (float east = 60; east < worldSize; east += width)
         {
             for (float north = 60; north < worldSize; north += width)

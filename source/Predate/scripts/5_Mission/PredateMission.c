@@ -635,6 +635,11 @@ class PredateSession
             }
             if (m_HuntProgress.PlayerPlacementRevision < 1)
             {
+                if (PredateSpawnPlanner.IsLux() && !PredateSpawnPlanner.OnLuxMainland(m_HuntConfig.PlayerStart))
+                {
+                    PredatePersistence.Fail(this, "The selected spawn must be on the Lux mainland.");
+                    continue;
+                }
                 player.SetPosition(PredateGround(m_HuntConfig.PlayerStart));
                 m_HuntProgress.PlayerPlacementRevision = 1;
                 PredateSave();

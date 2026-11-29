@@ -276,7 +276,10 @@ def mission():
         world.select_profile(name)
         if world.running():
             raise RuntimeError(f"Stop the {name} server before rebuilding.")
-        world.install_mission()
+        try:
+            world.install_mission()
+        except world.WorkshopMissionInputError as error:
+            print(f"Skipping {world.TERRAIN.name} mission for {name}: {error}", flush=True)
     world.select_profile("main")
     world.setup()
 

@@ -106,6 +106,14 @@ modded class MissionServer
             nativeInsertion = PredateDeployment.StartPosition(m_PredateSession, null, site);
             if (nativeInsertion) start = site;
         }
+        if (PredateSpawnPlanner.IsLux() && !PredateSpawnPlanner.OnLuxMainland(start))
+        {
+            // A pre-existing save can have an offshore start but a living body.
+            // If a later respawn needs staging, create that body on the mainland.
+            start = m_PredateSession.PredateGround(PredateSpawnPlanner.LuxPlayerStart());
+            if (!PredateSpawnPlanner.ExactPlayerSite(start)) return null;
+            nativeInsertion = false;
+        }
         PredateWorldState state = m_PredateSession.m_WorldState;
         string model = state.PlayerCharacterModel;
         TStringArray models = GetGame().ListAvailableCharacters();

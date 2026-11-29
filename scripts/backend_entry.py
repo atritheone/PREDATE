@@ -36,10 +36,15 @@ def initialize():
 
 
 def map_options():
-    available = dlc_access.availability()
-    return [{"id": item.id, "name": item.name, "size": item.size, "available": available[item.id],
-             "spawnPoints": spawn_points.options(item.id), "weatherOptions": operation_setup.weather_options(item.id)}
-            for item in maps.TERRAINS.values()]
+    rows = []
+    for item in maps.TERRAINS.values():
+        reason = dlc_access.unavailable_reason(item)
+        row = {"id": item.id, "name": item.name, "size": item.size, "available": reason is None,
+               "spawnPoints": spawn_points.options(item.id), "weatherOptions": operation_setup.weather_options(item.id)}
+        if reason:
+            row["unavailableReason"] = reason
+        rows.append(row)
+    return rows
 
 
 def overview():

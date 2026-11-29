@@ -9,7 +9,9 @@ APP = Path(__file__).resolve().parents[1]
 RESOURCES = APP / "resources"
 ASSETS = APP / "src/renderer/src/assets"
 NATIVE_DATA = APP.parent / "source/Predate/data"
-MAP_ASSETS = {"chernarusplus": "chernarus", "enoch": "livonia", "sakhal": "sakhal", "nasdara": "nasdara"}
+MAP_ASSETS = {
+    "chernarusplus": "chernarus", "enoch": "livonia", "sakhal": "sakhal", "nasdara": "nasdara", "lux": "lux"
+}
 CYRILLIC = dict(zip(
     "абвгдежзийклмнопрстуфхцчшщъыьэюя",
     "a b v g d e zh z i y k l m n o p r s t u f kh ts ch sh shch _ y _ e yu ya".split(),
@@ -108,7 +110,8 @@ def main():
         )
     name = MAP_ASSETS[args.map]
     data = {"size": source["size"], "places": places}
-    if args.map != "chernarusplus":
+    # PREDATE supplies daylight times for Chernarus and Lux in terrainAssets.ts.
+    if args.map not in {"chernarusplus", "lux"}:
         data.update(sunrise=source["sunrise"], sunset=source["sunset"])
     (RESOURCES / f"{name}-places.json").write_text(
         json.dumps(data, ensure_ascii=False, indent=2) + "\n",
@@ -116,8 +119,8 @@ def main():
     )
     ASSETS.mkdir(parents=True, exist_ok=True)
     (ASSETS / f"{name}.png").write_bytes(terrain_image(raster))
-    if args.map == "sakhal":
-        (NATIVE_DATA / "sakhal-mainland.txt").write_text(mainland_mask(raster), encoding="ascii")
+    if args.map in {"sakhal", "lux"}:
+        (NATIVE_DATA / f"{name}-mainland.txt").write_text(mainland_mask(raster), encoding="ascii")
 
 
 if __name__ == "__main__":

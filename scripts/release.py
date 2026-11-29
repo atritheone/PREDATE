@@ -11,11 +11,62 @@ from app_runtime import ROOT
 import maps
 STEAM = Path(r"C:\Program Files (x86)\Steam\steamapps")
 WORKSHOP = STEAM / "workshop/content/221100"
+CONSOLE_WORKSHOP = STEAM / "content/app_221100"
 LOCK = ROOT / "config/release-lock.json"
 REALISM_MODS = {"@BetterSnapSounds": "2565724570", "@ReactiveRagdolls": "3824364587"}
 DEPENDENCIES = {"@CF": "1559212036", "@DabsFramework": "2545327648",
                 "@ExpansionCore": "2291785308", "@ExpansionAI": "2792982069",
                 **REALISM_MODS}
+
+
+def workshop_addons_ready(package):
+    return any(path.is_file() for path in package.glob("[Aa]ddons/*.pbo"))
+
+
+def workshop_mission_ready(terrain, package):
+    native = terrain.workshop_mission(package)
+    required = ("cfgeconomycore.xml", "db/events.xml", "mapgrouppos.xml", "mapgroupproto.xml")
+    return all((native / name).is_file() for name in required)
+
+
+def workshop_terrain_paths(terrain, preferred=()):
+    if not terrain.workshop_packages:
+        return ()
+    recorded = {Path(value).resolve() for value in preferred}
+    paths = []
+    for item, _ in terrain.workshop_packages:
+        subscribed = (WORKSHOP / item).resolve()
+        console = (CONSOLE_WORKSHOP / f"item_{item}").resolve()
+        options = (subscribed, console)
+        selected = next((path for path in options if path in recorded), None)
+        if selected is None:
+            installed = [path for path in options if workshop_addons_ready(path)]
+            if item == terrain.workshop_id:
+                installed = [path for path in installed if workshop_mission_ready(terrain, path)] or installed
+            selected = installed[0] if installed else subscribed
+        paths.append(selected)
+    return tuple(paths)
+
+
+def workshop_terrain_issue(terrain, preferred=()):
+    packages = workshop_terrain_paths(terrain, preferred)
+    for (item, title), package in zip(terrain.workshop_packages, packages, strict=True):
+        if not workshop_addons_ready(package):
+            return (f"{terrain.name} needs {title} (Steam Workshop item {item}). "
+                    "Finish the download in Steam.")
+    if not workshop_mission_ready(terrain, packages[0]):
+        return ("LuxRedux is missing its Lux mission files. "
+                "Finish the Workshop download or verify the subscription in Steam.")
+    return None
+
+
+def workshop_item_id(path):
+    metadata = path / "meta.cpp"
+    if metadata.is_file():
+        match = re.search(r"(?m)^\s*publishedid\s*=\s*(\d+)\s*;", metadata.read_text(errors="replace"))
+        if match:
+            return match[1]
+    return None
 
 
 def installed_realism_mod(value):
@@ -25,12 +76,8 @@ def installed_realism_mod(value):
         staged = ROOT / "mods" / name
         if path == staged or (workshop_path == ("steamapps", "workshop", "content", "221100") and path.name == item):
             return staged
-    metadata = path / "meta.cpp"
-    if metadata.is_file():
-        match = re.search(r"(?m)^\s*publishedid\s*=\s*(\d+)\s*;", metadata.read_text(errors="replace"))
-        if match:
-            return next((ROOT / "mods" / name for name, item in REALISM_MODS.items() if item == match[1]), None)
-    return None
+    published_id = workshop_item_id(path)
+    return next((ROOT / "mods" / name for name, item in REALISM_MODS.items() if item == published_id), None)
 
 
 def snapshot_matches(saved, current, map_id="chernarusplus"):
@@ -209,7 +256,7 @@ def collect(hash_file=None):
             "dependencies": {name: {"workshop_id": item, "version": mod_version(ROOT / "mods" / name),
                 "files": fingerprints(ROOT / "mods" / name, hash_file=hash_file)} for name, item in DEPENDENCIES.items()},
             **{item.mission_lock: json.loads((ROOT / "source/mission" / item.base_manifest).read_text())
-               for item in maps.TERRAINS.values()}}
+               for item in maps.TERRAINS.values() if item.base_manifest}}
 
 
 def verify(*, launch=False):
