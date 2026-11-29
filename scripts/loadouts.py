@@ -63,13 +63,16 @@ def workshop_paths(kit, selected=()):
     return paths
 
 
-def options(selected=()):
+def options(selected=(), *, pinned=False):
     result = []
     modern = []
+    configured = {Path(folder).resolve() for folder in selected} if pinned else set()
     for kit in catalog():
         try:
             packs = workshop_paths(kit, selected)
         except ValueError:
+            continue
+        if pinned and any(pack.resolve() not in configured for pack in packs):
             continue
         option = {'id': kit['Id'], 'name': kit['Name'], 'description': kit['Description']}
         if packs:

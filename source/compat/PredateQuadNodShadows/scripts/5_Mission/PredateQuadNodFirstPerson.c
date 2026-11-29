@@ -52,19 +52,21 @@ modded class MissionGameplay
                 ECE_LOCAL | ECE_KEEPHEIGHT | ECE_NOSURFACEALIGN));
             if (!m_PredateQuadNodCaster) return;
             m_PredateQuadNodCaster.SetTakeable(false);
+
+            // Let the engine evaluate the shadow with the animated head pose.
+            vector mount[4];
+            mount[0] = "0 0 1";
+            mount[1] = "-1 0 0";
+            mount[2] = "0 -1 0";
+            mount[3] = "0.124 0.154 0";
+            m_PredateQuadNodCaster.SetTransform(mount);
+            if (!wearer.AddChild(m_PredateQuadNodCaster, m_PredateQuadNodHead))
+            {
+                PredateRemoveQuadNodCaster();
+                return;
+            }
             m_PredateQuadNodPhase = -1;
         }
-
-        // The hidden NVG proxy reports a different transform in first person.
-        // Position the caster at the front of the animated head instead.
-        vector head[4], mount[4], transform[4];
-        wearer.GetBoneTransformWS(m_PredateQuadNodHead, head);
-        mount[0] = "0 0 1";
-        mount[1] = "-1 0 0";
-        mount[2] = "0 -1 0";
-        mount[3] = "0.124 0.154 0";
-        Math3D.MatrixMultiply4(head, mount, transform);
-        m_PredateQuadNodCaster.SetTransform(transform);
 
         float phase = goggles.GetAnimationPhase("rotate");
         if (phase != m_PredateQuadNodPhase)
@@ -77,6 +79,8 @@ modded class MissionGameplay
     protected void PredateRemoveQuadNodCaster()
     {
         if (!m_PredateQuadNodCaster) return;
+        IEntity parent = m_PredateQuadNodCaster.GetParent();
+        if (parent) parent.RemoveChild(m_PredateQuadNodCaster);
         GetGame().ObjectDelete(m_PredateQuadNodCaster);
         m_PredateQuadNodCaster = null;
     }

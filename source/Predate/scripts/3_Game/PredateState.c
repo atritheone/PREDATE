@@ -157,6 +157,8 @@ class PredateConfig
     int SchemaVersion;
     int StartHour = -1;
     int StartMinute;
+    int ClockEditRevision;
+    int SpawnEditRevision;
     bool FreezeTimeOfDay;
     string WeatherPreset = "clear";
     float PulseInterval = 60;
@@ -173,6 +175,7 @@ class PredateConfig
     float ThreatDistance = DEFAULT_THREAT_DISTANCE;
     int OpponentCount = 1;
     ref array<int> OperatorRoster = {};
+    bool EditedOpponentRoster;
     bool RandomInitialSpawns;
     vector PlayerStart = "4500 0 6500";
     bool ExplicitPlayerStart;
@@ -200,7 +203,8 @@ class PredateConfig
     bool ValidOperatorRoster()
     {
         if (!OperatorRoster || OperatorRoster.Count() == 0) return true;
-        if (OperatorRoster.Count() != OpponentCount) return false;
+        if (OperatorRoster.Count() < OpponentCount) return false;
+        if (!EditedOpponentRoster && OperatorRoster.Count() != OpponentCount) return false;
         set<int> seen = new set<int>;
         foreach (int slot : OperatorRoster)
         {

@@ -133,6 +133,8 @@ class PredateWeatherSnapshot
 class PredateWorldState
 {
     int Schema = 1;
+    int AppliedClockEditRevision;
+    int AppliedSpawnEditRevision;
     float SimulationSeconds;
     ref PredateWeatherSnapshot WeatherSnapshot;
     int PlayerLife = 1;

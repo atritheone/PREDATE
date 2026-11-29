@@ -26,6 +26,7 @@ STATUS = RUNTIME / "status.json"
 MANAGER = RUNTIME / "manager.json"
 OPERATION_SETUP_VERSION = 13
 DELETE_SAVE_VERSION = 1
+EDIT_SAVE_VERSION = 1
 PLAY_TIME_CHECKPOINT_SECONDS = 30
 STATUS_HEARTBEAT_SECONDS = 2
 _status_cache = None
@@ -72,6 +73,8 @@ def request(action, **values):
             required["operation_setup_version"] = OPERATION_SETUP_VERSION
     elif action == "delete":
         required["delete_save_version"] = DELETE_SAVE_VERSION
+    elif action == "edit":
+        required["edit_save_version"] = EDIT_SAVE_VERSION
     if required:
         deadline = time.monotonic() + 2
         while True:
@@ -143,7 +146,8 @@ class Supervisor:
         self.last_backup = None
         self.data = {"phase": "idle", "message": "Ready to continue", "profile": None, "error": "",
                      "operation_setup_version": OPERATION_SETUP_VERSION, "can_delete_saves": True,
-                     "delete_save_version": DELETE_SAVE_VERSION, "battleye_enabled": not world.diagnostic_runtime(),
+                     "delete_save_version": DELETE_SAVE_VERSION, "edit_save_version": EDIT_SAVE_VERSION,
+                     "battleye_enabled": not world.diagnostic_runtime(),
                      "game_runtime": world.runtime_name()}
         self.last_publish = None
         self.quit_waiters = []
@@ -395,7 +399,7 @@ class Supervisor:
 
     def dispatch(self, command):
         action = command.get("action")
-        if action not in {"continue", "quit", "new", "restore", "backup", "delete"}:
+        if action not in {"continue", "quit", "new", "edit", "restore", "backup", "delete"}:
             self.result(command, False, error="Unknown session action")
             return
         if self.job and self.job.is_alive():
@@ -455,11 +459,22 @@ class Supervisor:
                 self.publish(message="Validated snapshot created: " + path.name)
             elif action == "delete":
                 self.delete_operation(command["profile"])
+            elif action == "edit":
+                if self.session_id or self.client_alive() or (RUNTIME / "active-session.json").exists():
+                    raise RuntimeError("Save and quit the current hunt before editing saves.")
+                profile = command["profile"]
+                if self.profile and self.profile != profile and world.running():
+                    raise RuntimeError("Save and quit the current hunt before editing saves.")
+                self.configure(profile, validate=False)
+                if world.running():
+                    raise RuntimeError("Save and quit the current hunt before editing saves.")
+                store.edit_operation(profile, command["name"], command["loadout"], command["opponents"],
+                                     command["spawn"], command["setup"])
             if command.get("failure"):
                 self.publish("error", command["failure"], error=command["failure"])
             self.result(command)
         except Exception as error:
-            if action == "delete":
+            if action in {"delete", "edit"}:
                 self.result(command, False, error=str(error))
             elif self.cancel.is_set():
                 self.result(command, cancelled=True)

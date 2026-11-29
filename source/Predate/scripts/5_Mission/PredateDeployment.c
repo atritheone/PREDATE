@@ -245,6 +245,11 @@ class PredateDeployment
         int started;
         if (PredateServerDiagnostics.Performance) started = TickCount(0);
         vector origin = session.m_HuntConfig.PlayerStart;
+        if (session.m_HuntConfig.SpawnEditRevision > session.m_WorldState.AppliedSpawnEditRevision && PredateSpawnPlanner.ExactPlayerSite(origin))
+        {
+            site = session.PredateGround(origin);
+            return true;
+        }
         if (session.m_WorldState.HasPlayerDeathPosition) origin = session.m_WorldState.PlayerDeathPosition;
         array<vector> occupied = {};
         LivingOperators(session, occupied);
@@ -414,6 +419,7 @@ class PredateDeployment
         if (state.PlayerWeaponModules) player.PredateTransferWeaponModules(state.PlayerWeaponModules, true);
 #endif
         session.m_HuntProgress.PlayerPlacementRevision = 1;
+        state.AppliedSpawnEditRevision = session.m_HuntConfig.SpawnEditRevision;
 
         // Age and resource state survive. Clear only contacts that referred to
         // the previous body, so saved knowledge cannot reacquire the new one.

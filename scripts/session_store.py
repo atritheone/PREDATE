@@ -295,6 +295,112 @@ def validate_opponent_count(value):
     return value
 
 
+def editable_operation(profile):
+    path = existing_world_path(profile)
+    if not path.is_dir() or path.resolve() != ROOT.resolve() / path.relative_to(ROOT):
+        raise ValueError("Select a save stored in the hunt folder.")
+    info = metadata(profile)
+    if info.get("id") != profile or info.get("kind") != "operation":
+        raise ValueError("That hunt no longer exists.")
+    config_path = path / "profile/PredateConfig.json"
+    if not config_path.resolve().is_relative_to(path.resolve()):
+        raise ValueError("Select a save stored in the hunt folder.")
+    config = read_json(config_path, {})
+    if not isinstance(config, dict):
+        raise ValueError("This hunt's settings could not be read.")
+    return path, info, config
+
+
+def edit_settings(profile):
+    import operation_setup
+
+    path, info, config = editable_operation(profile)
+    map_id = info["map"]
+    selected_spawn = info.get("spawn_selection")
+    if selected_spawn is None:
+        selected_spawn = {"preset": "original"}
+        if config.get("ExplicitPlayerStart") or (
+            config.get("PlayerStart") and config["PlayerStart"] not in ([4500, 0, 6500], "4500 0 6500")
+        ):
+            position = config["PlayerStart"]
+            if isinstance(position, str):
+                position = [float(value) for value in position.split()]
+            x, _, z = position
+            selected_spawn = next(
+                ({"preset": point["id"]} for point in spawn_points.options(map_id)
+                 if (point["x"], point["z"]) == (x, z)), {"x": x, "z": z})
+    hour, minute = config.get("StartHour", -1), config.get("StartMinute", 0)
+    if hour < 0:
+        state = read_json(path / "profile/PredateWorldState.json", {}) or {}
+        hour, minute = state.get("Hour", 12), state.get("Minute", 0)
+    delay = config.get("OperatorRespawnDelay", 7)
+    if delay == 120 and not config.get("OperatorRespawnRulesVersion"):
+        delay = 7
+    setup = {"startHour": hour, "startMinute": minute, "dayNightCycle": not config.get("FreezeTimeOfDay", False),
+             "weather": config.get("WeatherPreset") or "clear",
+             "enemyRespawns": bool(config.get("EnableOperatorRespawns", False)),
+             "respawnDelay": int(delay), "playerOutfit": config.get("PlayerOutfit") or loadouts.definitions()["DefaultOutfit"]}
+    if config.get("HasCustomInventory"):
+        setup["inventory"] = config.get("PlayerInventory", [])
+    if not any(option["id"] == setup["weather"] for option in operation_setup.weather_options(map_id)):
+        setup["weather"] = "clear"
+    return {"name": display_name(profile), "map": map_id, "loadout": config.get("PlayerLoadout") or "m4a1",
+            "opponents": config.get("OpponentCount", 1), "spawn": selected_spawn, "setup": setup,
+            "availableLoadouts": loadouts.options(info["extra_mods"], pinned=True)}
+
+
+def edit_operation(profile, name, loadout, opponents, spawn, setup):
+    import operation_setup
+
+    path, info, previous = editable_operation(profile)
+    current = edit_settings(profile)
+    name = name.strip()
+    if not name or len(name) > 80: raise ValueError("Use a hunt name of 1–80 characters.")
+    validate_opponent_count(opponents)
+    kit = loadouts.get(loadout)
+    rules = operation_setup.config(setup, info["map"])
+    if "PlayerInventory" in rules:
+        classes = {entry["ClassName"] for entry in rules["PlayerInventory"]}
+        modern = loadouts.modern_data()
+        if classes.intersection(item["id"] for item in modern["Catalog"]):
+            configured = {Path(folder).resolve() for folder in info["extra_mods"]}
+            packs = loadouts.workshop_paths({"Name": kit["Name"], **modern["Equipment"]}, info["extra_mods"])
+            if any(pack.resolve() not in configured for pack in packs):
+                raise ValueError("This hunt needs the weapon pack for that loadout. Choose gear available in this hunt.")
+    config = previous | rules | {"PlayerLoadout": loadout, "OpponentCount": opponents, "OperatorRespawnRulesVersion": 1}
+    if (setup["startHour"], setup["startMinute"]) != (current["setup"]["startHour"], current["setup"]["startMinute"]):
+        config["ClockEditRevision"] = previous.get("ClockEditRevision", 0) + 1
+    else:
+        config["StartHour"] = previous.get("StartHour", -1)
+        config["StartMinute"] = previous.get("StartMinute", 0)
+    if opponents != current["opponents"]:
+        roster = list(previous.get("OperatorRoster") or range(current["opponents"]))
+        choices = [slot for slot in range(MAX_OPPONENT_COUNT) if slot not in roster]
+        roster.extend(SystemRandom().sample(choices, max(0, opponents - len(roster))))
+        config["OperatorRoster"] = roster
+        config["EditedOpponentRoster"] = True
+        if opponents > 1:
+            config.update(EnableFairInformation=True, EnableSharedSignals=True, EnableStrategicHunter=True)
+    if spawn != current["spawn"]:
+        if spawn == {"preset": "original"}:
+            point = next(point for point in spawn_points.options(info["map"]) if point["id"] == "original")
+            config.update(spawn_points.config({"x": point["x"], "z": point["z"]}, info["map"]))
+        else:
+            config.update(spawn_points.config(spawn, info["map"]))
+        config["SpawnEditRevision"] = previous.get("SpawnEditRevision", 0) + 1
+    config_path = path / "profile/PredateConfig.json"
+    existed = config_path.is_file()
+    atomic_json(config_path, config)
+    try:
+        atomic_json(path / "operation.json", {**info, "name": name, "spawn_selection": spawn})
+    except OSError:
+        if existed:
+            atomic_json(config_path, previous)
+        else:
+            config_path.unlink()
+        raise
+
+
 def create_operation(name, profile=None, extra_mods=None, hunt_defaults=True, player_loadout='m4a1',
                      opponent_count=1, footprints=True, spawn=None, setup=None, require_modern_gear=False,
                      map_id=maps.DEFAULT_MAP, randomize_operators=False):
@@ -368,6 +474,8 @@ def create_operation(name, profile=None, extra_mods=None, hunt_defaults=True, pl
     info = {"schema": SCHEMA, "id": profile, "name": name,
             "created": datetime.now(timezone.utc).isoformat(),
             "extra_mods": mods, "mod_lock": mod_lock, "kind": "operation", "map": map_id}
+    if hunt_defaults:
+        info["spawn_selection"] = spawn if spawn is not None else {"preset": "original"}
     atomic_json(target / "operation.json", info)
     return info
 
@@ -507,6 +615,8 @@ def restore_snapshot(filename, name):
         raise
     info["kind"] = "operation"
     info["extra_mods"] = manifest["operation"]["extra_mods"]
+    if "spawn_selection" in manifest["operation"]:
+        info["spawn_selection"] = manifest["operation"]["spawn_selection"]
     info['mod_lock'] = restored_mod_lock
     info["restored_from"] = filename
     inherited = saved_play_seconds(base)

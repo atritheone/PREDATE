@@ -7,17 +7,21 @@ export function HuntPicker({
   hunts,
   selected,
   disabled,
+  editDisabled,
   deleteDisabled,
   select,
   showScores,
+  requestEdit,
   requestDelete,
 }: {
   hunts: Operation[]
   selected?: Operation
   disabled: boolean
+  editDisabled: boolean
   deleteDisabled: boolean
   select: (id: string) => void
   showScores: (id: string) => void
+  requestEdit: (hunt: Operation) => void
   requestDelete: (hunt: Operation) => void
 }): ReactNode {
   const trigger = useRef<HTMLButtonElement>(null)
@@ -61,6 +65,22 @@ export function HuntPicker({
       </button>
     )
 
+  const editButton = (hunt: Operation): ReactNode => (
+    <button
+      type="button"
+      className="hunt-edit"
+      aria-label={`Edit save: ${huntLabel(hunt)}`}
+      title="Edit"
+      disabled={editDisabled}
+      onClick={() => {
+        close()
+        requestEdit(hunt)
+      }}
+    >
+      <span className="hunt-edit-glyph" aria-hidden="true" />
+    </button>
+  )
+
   const moveFocus = (event: KeyboardEvent<HTMLUListElement>): void => {
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
     event.preventDefault()
@@ -101,6 +121,7 @@ export function HuntPicker({
           <span id="hunt-value">{selected ? huntLabel(selected) : 'No Saved Hunts'}</span>
         </button>
         {selected && scoresButton(selected)}
+        {selected && editButton(selected)}
         {selected && deleteButton(selected)}
       </div>
       <ul
@@ -127,6 +148,7 @@ export function HuntPicker({
               {huntLabel(hunt)}
             </button>
             {scoresButton(hunt)}
+            {editButton(hunt)}
             {deleteButton(hunt)}
           </li>
         ))}

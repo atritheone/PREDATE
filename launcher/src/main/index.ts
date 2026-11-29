@@ -26,8 +26,16 @@ function validateAction(value: unknown): SessionAction {
   if (!value || typeof value !== 'object') throw new Error('Invalid session action')
   const action = value as Record<string, unknown>
   if ('diagnostics' in action) throw new Error('Server diagnostics require a launcher flag')
-  if (!['continue', 'quit', 'new', 'restore', 'backup', 'delete'].includes(String(action.action)))
+  if (!['continue', 'quit', 'new', 'edit', 'restore', 'backup', 'delete'].includes(String(action.action)))
     throw new Error('Unknown session action')
+  const changesSetup = action.action === 'new' || action.action === 'edit'
+  if (
+    action.action === 'edit' &&
+    ['profile', 'name', 'loadout', 'opponents', 'spawn', 'setup'].some(
+      (field) => action[field] === undefined,
+    )
+  )
+    throw new Error('Select a save and complete its hunt settings.')
   if (action.action === 'delete' && typeof action.profile !== 'string')
     throw new Error('Select a save to delete.')
   if (
@@ -47,21 +55,21 @@ function validateAction(value: unknown): SessionAction {
     throw new Error('Invalid snapshot')
   if (
     action.loadout !== undefined &&
-    (action.action !== 'new' ||
+    (!changesSetup ||
       typeof action.loadout !== 'string' ||
       !/^[a-z0-9-]{1,32}$/.test(action.loadout))
   )
-    throw new Error('Select a starting kit for a new hunt')
+    throw new Error('Select a starting kit')
   if (
     action.opponents !== undefined &&
-    (action.action !== 'new' || !isOpponentCount(action.opponents))
+    (!changesSetup || !isOpponentCount(action.opponents))
   )
     throw new Error('Enter a whole number from 1 to 100 opponents for a new hunt')
   if (action.map !== undefined && (action.action !== 'new' || !isHuntMap(action.map)))
     throw new Error('Choose a supported hunt map.')
   if (action.spawn !== undefined) {
-    if (action.action !== 'new' || !action.spawn || typeof action.spawn !== 'object')
-      throw new Error('Set a spawn when creating a new hunt')
+    if (!changesSetup || !action.spawn || typeof action.spawn !== 'object')
+      throw new Error('Set a valid spawn')
     const spawn = action.spawn as Record<string, unknown>
     const preset = Object.keys(spawn).length === 1 && typeof spawn.preset === 'string'
     const coordinates =
@@ -71,12 +79,12 @@ function validateAction(value: unknown): SessionAction {
   }
   if (
     action.setup !== undefined &&
-    (action.action !== 'new' ||
+    (!changesSetup ||
       !action.setup ||
       typeof action.setup !== 'object' ||
       Array.isArray(action.setup))
   )
-    throw new Error('Game settings apply only to a new hunt')
+    throw new Error('Invalid hunt settings')
   return action as SessionAction
 }
 
@@ -146,6 +154,12 @@ async function createWindow(): Promise<void> {
     if (typeof profile !== 'string' || !/^[a-z][a-z0-9-]{0,31}$/.test(profile))
       throw new Error('Select a save to view scores.')
     return backend.request('scores', { profile })
+  })
+  ipcMain.handle('predate:edit-hunt', (event, profile: unknown) => {
+    trusted(event)
+    if (typeof profile !== 'string' || !/^[a-z][a-z0-9-]{0,31}$/.test(profile))
+      throw new Error('Select a save to edit.')
+    return backend.request('edit-hunt', { profile })
   })
   ipcMain.handle('predate:profile-stats', (event) => {
     trusted(event)

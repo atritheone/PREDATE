@@ -76,6 +76,10 @@
   min-height: 39px;
 }
 
+.edit-footer {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
 .game-preset-controls {
   display: grid;
   grid-template-columns: minmax(110px, 160px) auto auto;

@@ -3,6 +3,7 @@ import type { PredateAPI, SessionStatus } from '../shared/types'
 
 const api: PredateAPI = {
   scores: (profile) => ipcRenderer.invoke('predate:scores', profile),
+  editHunt: (profile) => ipcRenderer.invoke('predate:edit-hunt', profile),
   profileStats: () => ipcRenderer.invoke('predate:profile-stats'),
   saveCallsign: (callsign) => ipcRenderer.invoke('predate:save-callsign', callsign),
   overview: () => ipcRenderer.invoke('predate:overview'),

@@ -141,7 +141,12 @@ class PredateSession
         if (updatedHunt && timeslice < 0.25) return;
         if (m_CheckpointWait < CHECKPOINT_MAX_DEFER && (updatedHunt || timeslice > 0.022)) return;
         int peerCount;
-        if (m_PeerRoster) peerCount = m_PeerRoster.m_Bindings.Count();
+        int rosterCount;
+        if (m_PeerRoster)
+        {
+            peerCount = m_PeerRoster.m_Bindings.Count();
+            rosterCount = m_PeerRoster.StateCount();
+        }
         if (m_CheckpointPeer <= peerCount && m_CheckpointWait < CHECKPOINT_ACTOR_SPACING) return;
         m_CheckpointWait = 0;
         int started;
@@ -160,7 +165,7 @@ class PredateSession
             m_CheckpointPeer++;
             return;
         }
-        if (m_CheckpointRosterRow < peerCount)
+        if (m_CheckpointRosterRow < rosterCount)
         {
             if ((m_CheckpointRosterRow == 0 && !m_PeerRoster.BeginStateSave(error)) || !m_PeerRoster.WriteStateRow(m_CheckpointRosterRow, error, m_WorldState.SimulationSeconds))
             {
@@ -184,13 +189,13 @@ class PredateSession
         }
         int publishStarted;
         if (PredateServerDiagnostics.Performance) publishStarted = TickCount(0);
-        if (peerCount > 0 && !m_PeerRoster.FinishStateSave(error))
+        if (rosterCount > 0 && !m_PeerRoster.FinishStateSave(error))
         {
             PredatePersistence.Fail(this, "Cannot publish operator roster: " + error);
             return;
         }
         float publishMillis;
-        if (peerCount > 0 && PredateServerDiagnostics.Performance) publishMillis = TickCount(publishStarted) * 0.0001;
+        if (rosterCount > 0 && PredateServerDiagnostics.Performance) publishMillis = TickCount(publishStarted) * 0.0001;
         if (PredateServerDiagnostics.Performance)
             Print("[PredatePerf] checkpoint actors_ms=" + m_CheckpointActorMillis + "; roster_ms=" + m_CheckpointRosterMillis + "; peak_row_ms=" + m_CheckpointPeakRowMillis + "; publish_ms=" + publishMillis + "; state_ms=" + TickCount(started) * 0.0001 + "; roster=" + (peerCount + 1));
         m_CheckpointPeer = -1;
@@ -402,7 +407,8 @@ class PredateSession
         if (m_PeerRoster && receiverReady && m_WorldState.PlayerSignal) availableOperators = m_PeerRoster.AvailableCount(this);
         bool available = receiverReady && receiverTrack && receiverTrack.Reception != PredatePulseReception.UNAVAILABLE;
         bool locked = available && receiverTrack.Selected;
-        bool canDeploy = receiverReady && !available && m_HuntProgress.Defeated && !m_PeerRoster && !m_HuntConfig.EnableOperatorRespawns;
+        bool soloRoster = !m_PeerRoster || (m_HuntConfig.EditedOpponentRoster && m_HuntConfig.OpponentCount == 1);
+        bool canDeploy = receiverReady && !available && m_HuntProgress.Defeated && soloRoster && !m_HuntConfig.EnableOperatorRespawns;
         bool closeApproach = available && locked && PredatePlayerCloseApproach(player, chosen);
         bool intercepted = receiverReady && m_HuntConfig.EnableSharedSignals && m_WorldState.PlayerInterceptionUntil > m_WorldState.SimulationSeconds;
         float now = m_WorldState.SimulationSeconds;
@@ -642,6 +648,7 @@ class PredateSession
                 }
                 player.SetPosition(PredateGround(m_HuntConfig.PlayerStart));
                 m_HuntProgress.PlayerPlacementRevision = 1;
+                m_WorldState.AppliedSpawnEditRevision = m_HuntConfig.SpawnEditRevision;
                 PredateSave();
             }
             activePlayer = true;

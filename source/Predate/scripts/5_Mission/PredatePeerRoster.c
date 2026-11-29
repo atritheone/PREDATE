@@ -54,7 +54,8 @@ class PredatePeerRoster
     {
         float now = session.m_WorldState.SimulationSeconds;
         int count = session.m_HuntConfig.OpponentCount;
-        if (count == 1) count = 3; // Explicit three-Operator developer fixture.
+        bool edited = session.m_HuntConfig.EditedOpponentRoster;
+        if (count == 1 && !edited) count = 3; // Explicit three-Operator developer fixture.
         string rosterPath = SAVE_PATH;
         if (FileExist(CHECKPOINT_PATH))
         {
@@ -72,7 +73,7 @@ class PredatePeerRoster
         {
             if (!JsonFileLoader<PredatePeerRosterSave>.LoadFile(rosterPath, m_State, error)) return false;
         }
-        else
+        else if (count > 1)
         {
             array<vector> sites = {lynxStart, rookStart};
             if (count == 6) sites = {"6050 0 7650", "10300 0 9100", "3200 0 9250", "7500 0 12600", "10300 0 4200"};
@@ -116,7 +117,7 @@ class PredatePeerRoster
                 m_State.Peers.Insert(MakePeer(slot, site, session.m_HuntConfig.OperatorAtPosition(slot)));
             }
         }
-        if (!m_State || m_State.Schema < 1 || m_State.Schema > 2 || !m_State.Peers || m_State.Peers.Count() != count - 1)
+        if (!m_State || m_State.Schema < 1 || m_State.Schema > 2 || !m_State.Peers || m_State.Peers.Count() >= PredateProtocol.MAX_OPERATORS || (!edited && m_State.Peers.Count() != count - 1))
         {
             error = "Invalid peer roster shape";
             return false;
@@ -141,7 +142,10 @@ class PredatePeerRoster
             }
             peer.Operator.NormalizeRespawnClock(now, session.m_HuntConfig.OperatorRespawnDelay);
             peer.PlayerReceiver.UseBearingSectors(now);
-            if (peer.PlayerReceiver.Selected) selected++;
+            // Keep the saved actors and their state when the player reduces the count.
+            // Only the active slots can hold the player's receiver lock.
+            if (index >= count - 1) peer.PlayerReceiver.Selected = false;
+            else if (peer.PlayerReceiver.Selected) selected++;
         }
         if (selected > 1)
         {
@@ -149,8 +153,29 @@ class PredatePeerRoster
             return false;
         }
         m_State.Schema = 2;
-        foreach (PredatePeerState saved : m_State.Peers)
+        int missing = count - 1 - m_State.Peers.Count();
+        if (missing > 0)
         {
+            vector playerStart = session.m_HuntConfig.PlayerStart;
+            array<vector> reserved = {playerStart};
+            if (session.m_HuntBot && session.m_HuntBot.IsAlive()) reserved.Insert(session.m_HuntBot.GetPosition());
+            foreach (PredatePeerState existing : m_State.Peers)
+                if (existing.Operator.LifeState != "defeated") reserved.Insert(existing.Start);
+            array<vector> newSites = {};
+            if (!PredateSpawnPlanner.InitialSites(session, playerStart, reserved, missing, newSites))
+            {
+                error = "The hunt could not fit the added opponents at safe positions";
+                return false;
+            }
+            foreach (vector newSite : newSites)
+            {
+                int newSlot = m_State.Peers.Count() + 1;
+                m_State.Peers.Insert(MakePeer(newSlot, newSite, session.m_HuntConfig.OperatorAtPosition(newSlot)));
+            }
+        }
+        for (int activeIndex = 0; activeIndex < count - 1; activeIndex++)
+        {
+            PredatePeerState saved = m_State.Peers[activeIndex];
             PredatePeerBinding binding = new PredatePeerBinding;
             binding.State = saved;
             if (!session.m_Operators.Register(saved.Operator))
@@ -163,6 +188,11 @@ class PredatePeerRoster
             m_ById.Insert(saved.Operator.Id, binding);
         }
         return true;
+    }
+
+    int StateCount()
+    {
+        return m_State.Peers.Count();
     }
 
     bool MatchesSlot(int index, PredatePeerState peer, PredateConfig config)

@@ -166,6 +166,46 @@ export function inventoryEntries(inventory: Inventory): InventoryEntry[] {
   return entries
 }
 
+export function inventoryFromEntries(entries: InventoryEntry[]): Inventory {
+  const inventory: Inventory = {}
+  const items: InventoryItem[] = []
+  for (const entry of entries) {
+    const item: InventoryItem = { id: entry.ClassName, attachments: {}, cargo: [] }
+    if (entry.Amount !== -1) item.amount = entry.Amount
+    const parent = items[entry.Parent]
+    if (parent && entry.Placement === 'cargo') {
+      parent.cargo.push({ row: entry.Row, column: entry.Column, rotated: entry.Flipped, item })
+    } else if (parent) {
+      parent.attachments[entry.Placement === 'magazine' ? '@magazine' : entry.Slot] = item
+    } else {
+      inventory[entry.Placement === 'hands' ? 'Hands' : entry.Slot] = item
+    }
+    items.push(item)
+  }
+  const holstered = entries.findIndex(
+    (entry) => entry.Parent >= 0 && entry.Placement === 'attachment' && entry.Slot.toLowerCase() === 'pistol',
+  )
+  const sidearmIndex = holstered >= 0
+    ? holstered
+    : entries.findIndex(
+        (entry) =>
+          entry.Placement === 'cargo' &&
+          gearById.get(entry.ClassName)?.slots.some((slot) => slot.toLowerCase() === 'pistol'),
+      )
+  if (sidearmIndex >= 0) {
+    const location = entries[sidearmIndex]
+    const sidearm = items[sidearmIndex]
+    const container = items[location.Parent]
+    if (location.Placement === 'cargo') {
+      container.cargo = container.cargo.filter(({ item }) => item !== sidearm)
+    } else {
+      delete container.attachments[location.Slot]
+    }
+    inventory.Sidearm = sidearm
+  }
+  return inventory
+}
+
 export const workshopGearIds = new Set(modernLoadouts.Catalog.map((item) => item.id))
 export const gear: Gear[] = [...catalog, ...modernLoadouts.Catalog].filter(
   (item) => !isEpinephrine(item.id),

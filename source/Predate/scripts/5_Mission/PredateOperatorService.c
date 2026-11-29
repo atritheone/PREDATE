@@ -456,6 +456,20 @@ class PredateOperatorService
             openingStarted = TickCount(0);
         }
         s.PredateApplyWorldClock();
+        if (s.m_HuntConfig.StartHour >= 0 && s.m_HuntConfig.ClockEditRevision > s.m_WorldState.AppliedClockEditRevision)
+        {
+            int editYear, editMonth, editDay, editHour, editMinute;
+            if (s.m_WorldState.Year <= 0)
+            {
+                GetGame().GetWorld().GetDate(editYear, editMonth, editDay, editHour, editMinute);
+                s.m_WorldState.Year = editYear;
+                s.m_WorldState.Month = editMonth;
+                s.m_WorldState.Day = editDay;
+            }
+            s.m_WorldState.Hour = s.m_HuntConfig.StartHour;
+            s.m_WorldState.Minute = s.m_HuntConfig.StartMinute;
+            s.m_WorldState.AppliedClockEditRevision = s.m_HuntConfig.ClockEditRevision;
+        }
         if (s.m_WorldState.Year > 0)
             GetGame().GetWorld().SetDate(s.m_WorldState.Year, s.m_WorldState.Month, s.m_WorldState.Day, s.m_WorldState.Hour, s.m_WorldState.Minute);
         else if (s.m_HuntConfig.StartHour >= 0)
@@ -552,7 +566,7 @@ class PredateOperatorService
                 s.m_HuntBot.SetHealth("", "Shock", s.m_WorldState.BotShock);
             }
         }
-        if (s.m_HuntConfig.OpponentCount > 1)
+        if (s.m_HuntConfig.OpponentCount > 1 || s.m_HuntConfig.EditedOpponentRoster)
         {
             string rosterError;
             if (!s.AttachPeerRoster(s.m_HuntConfig.LynxStart, s.m_HuntConfig.RookStart, rosterError)) return;
@@ -655,7 +669,8 @@ class PredateOperatorService
     // The legacy explicit action retains the operation and its player body.
     static void PredateNewDeployment(PredateSession s)
     {
-        if (!s.m_HuntReady || s.m_HuntError != "" || !s.m_HuntProgress.Defeated || s.m_PeerRoster || s.m_HuntConfig.EnableOperatorRespawns) return;
+        bool soloRoster = !s.m_PeerRoster || (s.m_HuntConfig.EditedOpponentRoster && s.m_HuntConfig.OpponentCount == 1);
+        if (!s.m_HuntReady || s.m_HuntError != "" || !s.m_HuntProgress.Defeated || !soloRoster || s.m_HuntConfig.EnableOperatorRespawns) return;
         ResetRavenLife(s);
         s.PredateStart();
         Print("[Predate] Explicit replacement deployment " + s.m_HuntProgress.Operator.Deployment + "; player state preserved.");

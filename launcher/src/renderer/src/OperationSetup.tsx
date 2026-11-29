@@ -7,6 +7,7 @@ import {
   isHuntMap,
   isHuntStartTime,
   weaponSlots,
+  type EditableHunt,
   type GamePreset,
   type GamePresetSetup,
   type HuntMap,
@@ -27,6 +28,7 @@ import {
   completeLegacyInventory,
   defaultPlayerOutfit,
   inventoryEntries,
+  inventoryFromEntries,
   removeEpinephrine,
   starterInventory,
   stowSidearm,
@@ -96,6 +98,28 @@ const defaults: OperationDraft = {
   kit: 'hk417',
   playerOutfit: defaultPlayerOutfit,
   inventory: null,
+}
+
+export function draftForSavedHunt(hunt: EditableHunt): OperationDraft {
+  const { setup, spawn } = hunt
+  return {
+    name: hunt.name,
+    map: hunt.map,
+    time: clockLabel(setup.startHour * 60 + setup.startMinute),
+    dayNightCycle: setup.dayNightCycle,
+    weather: setup.weather,
+    opponents: hunt.opponents,
+    enemyRespawns: setup.enemyRespawns,
+    respawnDelay: String(setup.respawnDelay),
+    spawn: 'preset' in spawn ? spawn.preset : 'custom',
+    x: 'x' in spawn ? String(spawn.x) : '',
+    z: 'z' in spawn ? String(spawn.z) : '',
+    kit: hunt.loadout,
+    playerOutfit: setup.playerOutfit || defaultPlayerOutfit,
+    inventory: setup.inventory ? inventoryFromEntries(setup.inventory) : null,
+    weaponPresetId: null,
+    equipmentPresetId: null,
+  }
 }
 
 export function readOperationDraft(): OperationDraft {
@@ -208,7 +232,8 @@ export function OperationSetup({
   update,
   busy,
   active,
-  create,
+  edit,
+  save,
   showError,
 }: {
   overview: Overview
@@ -216,7 +241,8 @@ export function OperationSetup({
   update: Dispatch<SetStateAction<OperationDraft>>
   busy: boolean
   active: boolean
-  create: (action: Extract<SessionAction, { action: 'new' }>) => Promise<boolean>
+  edit?: { profile: string; initial: OperationDraft }
+  save: (action: Extract<SessionAction, { action: 'new' | 'edit' }>) => Promise<boolean>
   showError: (message: string) => void
 }): ReactNode {
   const [saveStatus, setSaveStatus] = useState('')
@@ -239,18 +265,20 @@ export function OperationSetup({
         }
       },
     )
-    void window.predate.gamePresets().then(
-      (saved) => {
-        if (mounted) setGamePresets(saved)
-      },
-      () => {
-        if (mounted) showError('Could not read the saved game presets.')
-      },
-    )
+    if (!edit) {
+      void window.predate.gamePresets().then(
+        (saved) => {
+          if (mounted) setGamePresets(saved)
+        },
+        () => {
+          if (mounted) showError('Could not read the saved game presets.')
+        },
+      )
+    }
     return () => {
       mounted = false
     }
-  }, [showError])
+  }, [edit, showError])
 
   const change = (patch: Partial<OperationDraft>): void => {
     update((current) => ({ ...current, ...patch }))
@@ -268,7 +296,8 @@ export function OperationSetup({
     ? [['Dawn', clockLabel(lighting.sunrise)], ['Day', '12:00'], ['Dusk', clockLabel(lighting.sunset)], ['Night', '00:00']]
     : timePresets
   const night = isNightStart(draft.time, draft.map)
-  const standardLoadout = starterInventory(kit?.id ?? '', playerOutfit, night)
+  const currentKitId = edit ? draft.kit : kit?.id ?? ''
+  const standardLoadout = starterInventory(currentKitId, playerOutfit, night)
   const weaponPresets = presets?.filter(({ kind }) => kind === 'weapon') ?? []
   const equipmentPresets = presets?.filter(({ kind }) => kind === 'equipment') ?? []
   const weaponDefault = presetSelection(weaponPresets, undefined, night)
@@ -280,7 +309,7 @@ export function OperationSetup({
   const loadout = applyPreset(applyPreset(draft.inventory ?? standardLoadout, savedWeapon), savedEquipment)
   const changeTime = (time: string): void => {
     const nextNight = isNightStart(time, terrain.id)
-    if (draft.inventory && !savedWeapon && nextNight !== night) {
+    if (!edit && draft.inventory && !savedWeapon && nextNight !== night) {
       const nextLoadout = starterInventory(kit?.id ?? '', playerOutfit, nextNight)
       change({ time, inventory: switchPresetOptic(draft.inventory, standardLoadout, nextLoadout) })
     } else {
@@ -372,7 +401,7 @@ export function OperationSetup({
     }
     if (!clothingPresets.some(({ Id }) => Id === outfitId)) return
     const preserveLoadout = draft.inventory || savedWeapon || savedEquipment
-    const inventory = preserveLoadout ? changeOutfit(loadout, outfitId, playerOutfit, kit?.id ?? '') : null
+    const inventory = preserveLoadout ? changeOutfit(loadout, outfitId, playerOutfit, currentKitId) : null
     if (preserveLoadout && !inventory) {
       showError('There is no room for your carried gear in this outfit.')
       return
@@ -393,7 +422,7 @@ export function OperationSetup({
     isOpponentCount(opponents) &&
     isHuntStartTime(draft.time) &&
     (!draft.enemyRespawns || (Number.isInteger(delay) && delay >= 1 && delay <= 3600))
-  const valid = validSetup && !!draft.name.trim() && terrain.available
+  const valid = validSetup && !!draft.name.trim() && (!!edit || terrain.available)
   const selectedGamePreset = gamePresets?.find(({ id }) => id === gamePresetId)
 
   const saveGamePreset = async (name: string): Promise<void> => {
@@ -456,17 +485,18 @@ export function OperationSetup({
   }
   const submit = (): void => {
     if (!valid || busy) return
-    const packed = stowSidearm(loadout)
-    if (!packed) {
+    const updateInventory = !edit || draft.inventory !== edit.initial.inventory ||
+      draft.kit !== edit.initial.kit || draft.playerOutfit !== edit.initial.playerOutfit ||
+      !!savedWeapon || !!savedEquipment
+    const packed = updateInventory ? stowSidearm(loadout) : undefined
+    if (packed === null) {
       showError('Make room for the sidearm in a holster or worn container.')
       return
     }
     const [startHour, startMinute] = draft.time.split(':').map(Number)
-    void create({
-      action: 'new',
-      map: terrain.id,
+    const settings: Omit<EditableHunt, 'map' | 'availableLoadouts'> = {
       name: draft.name,
-      loadout: kit.id,
+      loadout: edit ? draft.kit : kit.id,
       opponents,
       spawn: spawn === 'custom' ? { x: Number(draft.x), z: Number(draft.z) } : { preset: spawn },
       setup: {
@@ -475,11 +505,18 @@ export function OperationSetup({
         dayNightCycle: draft.dayNightCycle,
         weather,
         enemyRespawns: draft.enemyRespawns,
-        respawnDelay: draft.enemyRespawns ? delay : Number(defaultRespawnDelay),
+        respawnDelay: (edit || draft.enemyRespawns) && Number.isInteger(delay) && delay >= 1 && delay <= 3600
+          ? delay
+          : Number(defaultRespawnDelay),
         playerOutfit,
-        inventory: inventoryEntries(packed),
+        ...(packed && { inventory: inventoryEntries(packed) }),
       },
-    }).then((started) => {
+    }
+    if (edit) {
+      void save({ action: 'edit', profile: edit.profile, ...settings })
+      return
+    }
+    void save({ action: 'new', map: terrain.id, ...settings }).then((started) => {
       if (started && (weaponDefault || equipmentDefault)) {
         update((current) => ({
           ...current,
@@ -493,7 +530,7 @@ export function OperationSetup({
   return (
     <>
       <form
-        className="operation-setup new-operation"
+        className={edit ? 'operation-setup edit-operation' : 'operation-setup new-operation'}
         onSubmit={(event) => {
           event.preventDefault()
           submit()
@@ -519,7 +556,8 @@ export function OperationSetup({
                 <select
                   id="hunt-map"
                   value={terrain.id}
-                  aria-describedby={mapHelp ? 'map-install-help' : undefined}
+                  disabled={!!edit}
+                  aria-describedby={!edit && mapHelp ? 'map-install-help' : undefined}
                   onChange={(event) => {
                     const selected = overview.maps.find((item) => item.id === event.target.value && item.available)
                     if (selected) changeMap(selected)
@@ -683,7 +721,7 @@ export function OperationSetup({
                   </div>
                   <select
                     id="starting-kit"
-                    value={savedWeapon ? presetValue(savedWeapon) : weaponEdit ? 'custom' : kit?.id}
+                    value={savedWeapon ? presetValue(savedWeapon) : weaponEdit ? 'custom' : currentKitId}
                     onChange={(event) => selectWeapon(event.target.value)}
                   >
                     {rifleGroups.map(([category, label]) => {
@@ -719,6 +757,11 @@ export function OperationSetup({
                     {weaponEdit && !savedWeapon && (
                       <option value="custom" disabled>
                         Custom
+                      </option>
+                    )}
+                    {edit && !overview.loadouts.some(({ id }) => id === currentKitId) && (
+                      <option value={currentKitId} disabled>
+                        Original Loadout
                       </option>
                     )}
                     <option value="empty">Empty Inventory</option>
@@ -789,48 +832,57 @@ export function OperationSetup({
             </section>
           </div>
         </div>
-        <div className="setup-footer">
-          <div className="game-preset-controls" role="group" aria-label="Game Presets">
-            <select
-              aria-label="Game Presets"
-              value={gamePresetId}
-              disabled={busy || !gamePresets?.length}
-              onChange={(event) => setGamePresetId(event.target.value)}
-            >
-              <option value="">Game Presets</option>
-              {gamePresets?.map((preset) => (
-                <option key={preset.id} value={preset.id}>
-                  {preset.name}
-                </option>
-              ))}
-            </select>
-            <button type="button" onClick={loadGamePreset} disabled={busy || !selectedGamePreset}>
-              Load
-            </button>
-            <button
-              type="button"
-              aria-label="Save Game Preset"
-              disabled={busy || !gamePresets || !validSetup}
-              onClick={() => setSavingPreset('game')}
-            >
-              Save Preset
+        {edit ? (
+          <div className="setup-footer edit-footer">
+            <span className="hint">Spawn and loadout apply on your next deployment.</span>
+            <button className="primary" type="submit" disabled={!valid || busy}>
+              Save Changes
             </button>
           </div>
-          <button type="button" onClick={saveDraft}>
-            Save Draft
-          </button>
-          <p className="hint" id="map-install-help" role="status">
-            {saveStatus ||
-              (!spawnValid
-                ? 'Enter valid spawn coordinates.'
-                : active && !busy
-                  ? 'The current hunt will save and close.'
-                  : mapHelp)}
-          </p>
-          <button className="primary" type="submit" disabled={!valid || busy}>
-            Create and Play
-          </button>
-        </div>
+        ) : (
+          <div className="setup-footer">
+            <div className="game-preset-controls" role="group" aria-label="Game Presets">
+              <select
+                aria-label="Game Presets"
+                value={gamePresetId}
+                disabled={busy || !gamePresets?.length}
+                onChange={(event) => setGamePresetId(event.target.value)}
+              >
+                <option value="">Game Presets</option>
+                {gamePresets?.map((preset) => (
+                  <option key={preset.id} value={preset.id}>
+                    {preset.name}
+                  </option>
+                ))}
+              </select>
+              <button type="button" onClick={loadGamePreset} disabled={busy || !selectedGamePreset}>
+                Load
+              </button>
+              <button
+                type="button"
+                aria-label="Save Game Preset"
+                disabled={busy || !gamePresets || !validSetup}
+                onClick={() => setSavingPreset('game')}
+              >
+                Save Preset
+              </button>
+            </div>
+            <button type="button" onClick={saveDraft}>
+              Save Draft
+            </button>
+            <p className="hint" id="map-install-help" role="status">
+              {saveStatus ||
+                (!spawnValid
+                  ? 'Enter valid spawn coordinates.'
+                  : active && !busy
+                    ? 'The current hunt will save and close.'
+                    : mapHelp)}
+            </p>
+            <button className="primary" type="submit" disabled={!valid || busy}>
+              Create and Play
+            </button>
+          </div>
+        )}
       </form>
       {savingPreset && (
         <SavePresetDialog

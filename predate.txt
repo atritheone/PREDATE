@@ -2,4 +2,3 @@
 
 ## todo
 
-when sprinting, quad nod shadow lod seems too far down the face.

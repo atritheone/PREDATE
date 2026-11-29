@@ -207,19 +207,25 @@ export function isOpponentCount(value: unknown): value is OpponentCount {
   )
 }
 
+interface HuntSettings {
+  name: string
+  loadout?: string
+  opponents?: OpponentCount
+  spawn?: SpawnSelection
+  setup?: NewOperationSettings
+}
+
+export interface EditableHunt extends Required<HuntSettings> {
+  map: HuntMap
+  availableLoadouts: Overview['loadouts']
+}
+
 export type SessionAction =
   | { action: 'continue'; profile: string }
   | { action: 'quit' }
   | { action: 'delete'; profile: string }
-  | {
-      action: 'new'
-      map?: HuntMap
-      name: string
-      loadout?: string
-      opponents?: OpponentCount
-      spawn?: SpawnSelection
-      setup?: NewOperationSettings
-    }
+  | ({ action: 'new'; map?: HuntMap } & HuntSettings)
+  | ({ action: 'edit'; profile: string } & Required<HuntSettings>)
   | { action: 'backup'; profile: string }
   | { action: 'restore'; backup: string; name: string }
 
@@ -288,6 +294,7 @@ export interface PredateAPI {
   profileStats(): Promise<ProfileStats>
   saveCallsign(callsign: string): Promise<string>
   overview(): Promise<Overview>
+  editHunt(profile: string): Promise<EditableHunt>
   perform(action: SessionAction): Promise<void>
   savePreferences(values: Omit<Preferences, 'schema' | 'selected_world'>): Promise<Preferences>
   chooseMod(): Promise<string | null>

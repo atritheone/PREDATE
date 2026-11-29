@@ -11,11 +11,11 @@ import wordmark from '../../../../flash/predate_wordmark.png'
 import { HuntPicker } from './HuntPicker'
 import { ScoresDialog } from './ScoresDialog'
 import { LauncherMusic } from './LauncherMusic'
-import { OperationSetup, readOperationDraft } from './OperationSetup'
+import { draftForSavedHunt, OperationSetup, readOperationDraft, type OperationDraft } from './OperationSetup'
 import { ProfilePage } from './ProfilePage'
 import { formatAtreyanDateTime } from './atreyanDate'
 
-type Page = 'Continue' | 'New Hunt' | 'Profile' | 'Settings' | 'Backups'
+type Page = 'Continue' | 'New Hunt' | 'Edit Hunt' | 'Profile' | 'Settings' | 'Backups'
 type SettingsValues = Omit<Preferences, 'schema' | 'selected_world'>
 
 const menu = ['New Hunt', 'Profile', 'Settings', 'Backups'] as const
@@ -49,6 +49,7 @@ const actionErrors: Record<SessionAction['action'], string> = {
   backup: 'Couldn’t create a backup. Try again.',
   restore: 'Couldn’t restore the backup. Try another backup.',
   delete: 'Couldn’t delete the save. Try again.',
+  edit: 'Couldn’t save the hunt changes. Try again.',
 }
 
 const huntListError = 'Couldn’t load your hunts. Try again.'
@@ -59,7 +60,7 @@ const playerValidation = [
   /^(?:Invalid (?:container|position|quantity|placement|cargo position|(?:operation|hunt) name|new (?:operation|hunt) settings)|Use (?:an operation|a hunt) name|Set (?:a valid|whether|a redeploy|a respawn))/i,
   /^(?:Choose (?:a supported hunt map|a spawn|one, three|1, 3)|Unknown (?:Chernarus|Livonia|Sakhal|Nasdara|Lux) spawn|Both (?:Chernarus|Livonia|Sakhal|Nasdara|Lux) coordinates|The selected spawn|Livonia mission input|The server configuration does not select|DayZ opened |That operation already exists)/i,
   /^(?:Unsupported launcher settings|Backup retention|Compass|This operation.s mod|Mod content changed|Mod changed while|Additional mod is selected|Use Save and Quit|Select a starting kit|Select a backup)/i,
-  /^(?:Save and quit the current hunt before deleting saves|That hunt no longer exists|The original hunt is protected|Select a save)/i,
+  /^(?:Save and quit the current hunt before (?:deleting|editing) saves|That hunt no longer exists|The original hunt is protected|Select a save|This hunt needs its original map|This hunt needs the weapon pack)/i,
   /\b(?:does not fit in|is incompatible with)\b/i,
 ]
 
@@ -284,6 +285,13 @@ export function App(): ReactNode {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [draft, setDraft] = useState(readOperationDraft)
+  const [editing, setEditing] = useState<{
+    profile: string
+    initial: OperationDraft
+    loadouts: Overview['loadouts']
+  } | null>(null)
+  const [editDraft, setEditDraft] = useState<OperationDraft | null>(null)
+  const [openingEditor, setOpeningEditor] = useState(false)
   const [backupFile, setBackupFile] = useState('')
   const [restoreName, setRestoreName] = useState('Restored Hunt')
   const [deleteTarget, setDeleteTarget] = useState<Operation | null>(null)
@@ -327,12 +335,32 @@ export function App(): ReactNode {
 
   useEffect(() => {
     heading.current?.focus()
-    void window.predate?.setSetupOpen?.(page === 'New Hunt').catch(() => {})
+    void window.predate?.setSetupOpen?.(page === 'New Hunt' || page === 'Edit Hunt').catch(() => {})
   }, [page])
 
   const openPage = (next: Page): void => {
     setPage(next)
     setNotice('')
+    if (next !== 'Edit Hunt') {
+      setEditing(null)
+      setEditDraft(null)
+    }
+  }
+
+  const openEditor = async (hunt: Operation): Promise<void> => {
+    setOpeningEditor(true)
+    setError('')
+    try {
+      const saved = await window.predate.editHunt(hunt.id)
+      const initial = draftForSavedHunt(saved)
+      setEditing({ profile: hunt.id, initial, loadouts: saved.availableLoadouts })
+      setEditDraft(initial)
+      openPage('Edit Hunt')
+    } catch (error) {
+      setError(errorMessage(error, 'Couldn’t open the hunt editor. Try again.'))
+    } finally {
+      setOpeningEditor(false)
+    }
   }
 
   const perform = async (action: SessionAction): Promise<boolean> => {
@@ -352,6 +380,11 @@ export function App(): ReactNode {
       }
       if (action.action === 'backup') setNotice('Backup created')
       if (action.action === 'delete') setNotice('Save deleted')
+      if (action.action === 'edit') {
+        setSelected(action.profile)
+        openPage('Continue')
+        setNotice('Hunt updated')
+      }
       return true
     } catch (error) {
       setError(errorMessage(error, actionErrors[action.action]))
@@ -374,7 +407,7 @@ export function App(): ReactNode {
     return callsign
   }
 
-  const busy = pending !== null || quitting || busyPhases.has(status.phase)
+  const busy = openingEditor || pending !== null || quitting || busyPhases.has(status.phase)
   const active = !['idle', 'suspended'].includes(status.phase)
   const operation = overview?.operations.find((item) => item.id === selected)
   const operationRunning = status.phase === 'playing' && status.profile === selected
@@ -394,6 +427,7 @@ export function App(): ReactNode {
         )
       : ''
   const onHome = page === 'Continue'
+  const isSetup = page === 'New Hunt' || page === 'Edit Hunt'
 
   return (
     <div className="app-shell">
@@ -405,7 +439,7 @@ export function App(): ReactNode {
             <h1 ref={heading} tabIndex={-1}>
               {page}
             </h1>
-            <button className="quiet" onClick={() => openPage('Continue')}>
+            <button className="quiet" disabled={pending === 'edit'} onClick={() => openPage('Continue')}>
               ← Back
             </button>
           </header>
@@ -422,7 +456,7 @@ export function App(): ReactNode {
         )}
         <main
           key={page}
-          className={onHome ? 'home-view' : page === 'New Hunt' ? 'setup-view' : undefined}
+          className={onHome ? 'home-view' : isSetup ? 'setup-view' : undefined}
         >
           {onHome && (
             <div className="home">
@@ -435,9 +469,11 @@ export function App(): ReactNode {
                     hunts={overview.operations}
                     selected={operation}
                     disabled={busy}
+                    editDisabled={busy || inHunt}
                     deleteDisabled={busy || inHunt}
                     select={setSelected}
                     showScores={setScoreProfile}
+                    requestEdit={(hunt) => void openEditor(hunt)}
                     requestDelete={setDeleteTarget}
                   />
                   <button
@@ -455,6 +491,7 @@ export function App(): ReactNode {
                     {menu.map((item) => (
                       <button
                         key={item}
+                        disabled={openingEditor}
                         className={item === 'Profile' && !overview.callsign ? 'profile-missing' : undefined}
                         onClick={() => openPage(item)}
                       >
@@ -489,7 +526,20 @@ export function App(): ReactNode {
               update={setDraft}
               busy={busy}
               active={active && status.phase !== 'error'}
-              create={perform}
+              save={perform}
+              showError={setError}
+            />
+          )}
+          {overview && page === 'Edit Hunt' && editing && editDraft && (
+            <OperationSetup
+              overview={{ ...overview, loadouts: editing.loadouts }}
+              draft={editDraft}
+              update={(change) => setEditDraft((current) => current &&
+                (typeof change === 'function' ? change(current) : change))}
+              busy={busy || inHunt}
+              active={false}
+              edit={editing}
+              save={perform}
               showError={setError}
             />
           )}
