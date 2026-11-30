@@ -56,6 +56,7 @@ export interface SessionStatus {
   phase: string
   message: string
   profile?: string | null
+  session_id?: string | null
   error?: string
   grace_remaining?: number | null
 }

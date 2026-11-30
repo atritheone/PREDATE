@@ -107,6 +107,12 @@ function errorMessage(error: unknown, fallback: string): string {
     .replace(/\ban hunt\b/gi, 'a hunt')
 }
 
+function sessionFailureKey(status: SessionStatus): string {
+  return status.phase === 'error'
+    ? JSON.stringify([status.profile, status.session_id, status.error || status.message])
+    : ''
+}
+
 function Settings({
   preferences,
   save,
@@ -277,7 +283,13 @@ export function App(): ReactNode {
   const [page, setPage] = useState<Page>('Continue')
   const heading = useRef<HTMLHeadingElement>(null)
   const [overview, setOverview] = useState<Overview | null>(null)
-  const [status, setStatus] = useState<SessionStatus>({ phase: 'idle', message: '' })
+  const [{ status, failureDismissed }, setSession] = useState<{
+    status: SessionStatus
+    failureDismissed: boolean
+  }>({
+    status: { phase: 'idle', message: '' },
+    failureDismissed: false,
+  })
   const [selected, setSelected] = useState('')
   const [scoreProfile, setScoreProfile] = useState('')
   const [pending, setPending] = useState<SessionAction['action'] | null>(null)
@@ -296,6 +308,14 @@ export function App(): ReactNode {
   const [restoreName, setRestoreName] = useState('Restored Hunt')
   const [deleteTarget, setDeleteTarget] = useState<Operation | null>(null)
 
+  const setStatus = useCallback((next: SessionStatus): void => {
+    setSession((current) => ({
+      status: next,
+      failureDismissed:
+        current.failureDismissed && sessionFailureKey(current.status) === sessionFailureKey(next),
+    }))
+  }, [])
+
   const refresh = useCallback(async (selectPreferred = false): Promise<void> => {
     const result = await window.predate.overview()
     setOverview(result)
@@ -309,7 +329,7 @@ export function App(): ReactNode {
         ''
       )
     })
-  }, [])
+  }, [setStatus])
 
   useEffect(() => {
     if (!window.predate) {
@@ -325,7 +345,7 @@ export function App(): ReactNode {
       unsubscribeStatus()
       unsubscribeContinueError()
     }
-  }, [refresh])
+  }, [refresh, setStatus])
 
   useEffect(() => {
     // Game-exit saves can update the backup history independently of the launcher.
@@ -420,12 +440,21 @@ export function App(): ReactNode {
     ? 'Saving and Quitting…'
     : (active ? phase : undefined) || (pending ? 'Working…' : notice || phase)
   const failure =
-    status.phase === 'error'
+    status.phase === 'error' && !failureDismissed
       ? errorMessage(
           status.error || status.message,
           'The hunt was interrupted. Select Continue to try again.',
         )
       : ''
+  const dismissError = (): void => {
+    if (failure && (!error || error === failure)) {
+      const key = sessionFailureKey(status)
+      setSession((current) =>
+        sessionFailureKey(current.status) === key ? { ...current, failureDismissed: true } : current,
+      )
+    }
+    setError('')
+  }
   const onHome = page === 'Continue'
   const isSetup = page === 'New Hunt' || page === 'Edit Hunt'
 
@@ -447,8 +476,8 @@ export function App(): ReactNode {
         {(error || failure) && (
           <div className="error-banner split" role="alert">
             <span>{error || failure}</span>
-            {overview && error && error !== failure && (
-              <button className="quiet" aria-label="Dismiss Error" onClick={() => setError('')}>
+            {(overview || !error) && (
+              <button className="quiet" aria-label="Dismiss Error" onClick={dismissError}>
                 ×
               </button>
             )}
@@ -500,7 +529,7 @@ export function App(): ReactNode {
                     ))}
                   </nav>
                 </>
-              ) : !error ? (
+              ) : !error && status.phase !== 'error' ? (
                 <p className="home-message" role="status">
                   Loading…
                 </p>
