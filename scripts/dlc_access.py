@@ -1,24 +1,16 @@
 """Availability of optional terrain files. DayZ checks DLC ownership before joining."""
-from functools import lru_cache
-
 import maps
 import release
-import session_store as store
-import world
-
-
-@lru_cache(maxsize=1)
-def packages(lock_stamp):
-    return store.read_json(release.LOCK, {}).get("terrain_packages", {})
 
 
 def files_ready(terrain):
-    checks = packages(release.LOCK.stat().st_mtime_ns).get(terrain.id, {})
-    for side, base in (("client", world.CLIENT), ("server", world.SERVER)):
-        files = checks.get(side)
-        if not files or any(not (base / terrain.id / name).is_file() for name in files):
+    client = release.STEAM / "common/DayZ"
+    server = release.STEAM / "common/DayZServer"
+    for base in (client, server):
+        if not any(path.is_file() and path.suffix.lower() in {".pbo", ".ebo"}
+                   for path in (base / terrain.id).glob("*")):
             return False
-    return (world.SERVER / "mpmissions" / terrain.native_mission / "db/events.xml").is_file()
+    return (server / "mpmissions" / terrain.native_mission / "db/events.xml").is_file()
 
 
 def unavailable_reason(terrain):

@@ -4,7 +4,7 @@
   "cfgenvironment.xml": "40a291ec77dd95a94ff0adcadbc40cb6115efcfe55f7f8530ceb94cfa5298911",
   "cfgeventgroups.xml": "14512b127048da9239ccc24c55a3df225df25b2f3135baa9294de09df634017b",
   "cfgeventspawns.xml": "90ea3d112e72357745af45806ecb09421e3ad383b62cbca6d94b01b9c73fb8e8",
-  "cfggameplay.json": "1e45eadda9e6c1ae9f48544f13ac4bc26ca0968df8ef49dbdbb79649b477330e",
+  "cfggameplay.json": "c8d47c0b96dbb9040be66febad522b811ad8bc8e4ace714dce6c230b5a3006e8",
   "cfgignorelist.xml": "ca5ad15776443711e660bdd723d30c17068c817aa24f3053574f2f74e9e9d4bb",
   "cfglimitsdefinition.xml": "bf8808dc863fabf3155801fa2a9a1c875cc025d04ece6ef17fdc91bae8df8e7c",
   "cfglimitsdefinitionuser.xml": "09a7c7d1b355c1bae72dda75d13db5d718af3508ce9797ec0c55b6cb41a9d9f8",
@@ -26,6 +26,6 @@
   "mapgroupcluster01.xml": "eb00d7839a2e5cc67af63459516cd4c73564d29a738f4d2c4d9282fcc2d9ae0a",
   "mapgroupdirt.xml": "296d13eef4606680688e05e1a66019f4bb6c91c4cd50450022f123228de5d45f",
   "mapgrouppos.xml": "803f609567feb26ced99dc4c24338d022a2405c88f280071d9f66643b2eefd20",
-  "mapgroupproto.xml": "4f8fa50e67cc1c055c5d1d06065b0d36d02ea7b8193bd9b702b30c045e49117e",
+  "mapgroupproto.xml": "683915a7d67c6beabacf78175891f1c32426719e19f5de3be30ba5bb5905ec15",
   "pra/warheadstorage.json": "75394c3b75bd7acd7937668009b180852202517393abd675e8d8c1060c3e34d2"
 }

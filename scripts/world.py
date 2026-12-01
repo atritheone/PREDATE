@@ -116,9 +116,9 @@ def stable_fallback():
 
 def configure_operation_mods(profile):
     from mod_presets import install_keys
-    from session_store import verify_operation_mods
+    from session_store import metadata, verify_saved_mods
 
-    verified = verify_operation_mods(profile)
+    recorded, verified = verify_saved_mods(metadata(profile), TERRAIN)
     install_keys(verified, SERVER / "keys")
     workshop = release.workshop_terrain_paths(TERRAIN, (entry["path"] for entry in verified["mods"]))
     ordered = [path for path in workshop if path not in MODS]
@@ -127,6 +127,22 @@ def configure_operation_mods(profile):
         mod = Path(entry["path"])
         if mod not in MODS:
             MODS.append(mod)
+    return recorded, verified
+
+
+def prepare_operation():
+    from session_store import read_json
+
+    version, native_base = release.prepare_runtime(TERRAIN, diagnostic=diagnostic_runtime())
+    recorded, verified = configure_operation_mods(PROFILE_NAME)
+    if TERRAIN.workshop_id:
+        _, native_base = workshop_mission_inputs(verified)
+    fingerprint = release.record_fingerprint(native_base)
+    if not SETTINGS.exists():
+        setup(workshop_lock=verified, native_base=native_base)
+    elif (read_json(WORLD / "mission-inputs.json") != fingerprint or not (MISSION / "init.c").is_file()):
+        install_mission(verified, native_base=native_base)
+    return {"mod_lock": recorded, "runtime_version": version}
 
 
 def launch_mods():
@@ -158,7 +174,11 @@ def existing_profiles():
 def workshop_mission_inputs(workshop_lock):
     metadata = WORLD / "operation.json"
     if workshop_lock is None and metadata.is_file():
-        workshop_lock = json.loads(metadata.read_text(encoding="utf-8")).get("mod_lock")
+        from session_store import verify_saved_mods
+        try:
+            _, workshop_lock = verify_saved_mods(json.loads(metadata.read_text(encoding="utf-8")), TERRAIN)
+        except ValueError as error:
+            raise WorkshopMissionInputError(str(error)) from error
     records = (workshop_lock or {}).get("mods", [])
     preferred = [entry["path"] for entry in records]
     issue = release.workshop_terrain_issue(TERRAIN, preferred)
@@ -179,7 +199,7 @@ def workshop_mission_inputs(workshop_lock):
     return native, base
 
 
-def native_mission_inputs(workshop_lock=None):
+def native_mission_inputs(workshop_lock=None, native_base=None):
     if TERRAIN.workshop_id:
         native, base = workshop_mission_inputs(workshop_lock)
         repair = "Restore the hunt's recorded Workshop version."
@@ -187,7 +207,7 @@ def native_mission_inputs(workshop_lock=None):
         manifest = ROOT / "source" / "mission" / TERRAIN.base_manifest
         if not manifest.is_file():
             raise RuntimeError(f"{TERRAIN.name} mission input lock is missing. Update the PREDATE checkout.")
-        base = json.loads(manifest.read_text())
+        base = native_base if native_base is not None else json.loads(manifest.read_text())
         native = SERVER / "mpmissions" / TERRAIN.native_mission
         repair = "Verify the DayZ Server installation."
     for rel, expected in base.items():
@@ -198,7 +218,7 @@ def native_mission_inputs(workshop_lock=None):
     return native, base
 
 
-def install_mission(workshop_lock=None):
+def install_mission(workshop_lock=None, *, native_base=None):
     """Copy authored mission files only. Native and Expansion saves are never inputs."""
     if running():
         raise RuntimeError(f"Stop {PROFILE_NAME} before updating its mission.")
@@ -206,7 +226,7 @@ def install_mission(workshop_lock=None):
         print("Main retains the previous prototype mission while Milestone A is under validation.", flush=True)
         return
     source = ROOT / "source" / "mission" / "template"
-    native, base = native_mission_inputs(workshop_lock)
+    native, base = native_mission_inputs(workshop_lock, native_base)
     for rel, expected in base.items():
         original = native / rel
         target = MISSION / rel
@@ -254,6 +274,8 @@ def install_mission(workshop_lock=None):
     target = MISSION / "init.c"
     if not target.exists() or target.read_text(encoding="utf-8") != combined:
         target.write_text(combined, encoding="utf-8")
+    from session_store import atomic_json
+    atomic_json(WORLD / "mission-inputs.json", release.record_fingerprint(base))
 
 
 def timestamp():
@@ -322,7 +344,7 @@ def control(action):
     return sequence
 
 
-def setup(workshop_lock=None):
+def setup(workshop_lock=None, *, native_base=None):
     if SETTINGS.exists():
         print("Existing world retained. Setup already complete.", flush=True)
         return
@@ -334,7 +356,9 @@ def setup(workshop_lock=None):
         raise RuntimeError("Mission already exists without settings; inspect before continuing.")
     PROFILE.mkdir(parents=True, exist_ok=True)
     STORAGE.mkdir(parents=True, exist_ok=True)
-    install_mission(workshop_lock)
+    if TERRAIN.base_manifest and native_base is None:
+        native_base = release.native_mission_files(TERRAIN)
+    install_mission(workshop_lock, native_base=native_base)
     private = {"join_password": secrets.token_hex(12)}
     SETTINGS.parent.mkdir(parents=True, exist_ok=True)
     SETTINGS.write_text(json.dumps(private, indent=2), encoding="utf-8")
@@ -476,22 +500,18 @@ def managed_server_config(config, diagnostics=False):
 
 
 def start(session_id=None, progress=None, cancelled=None, on_started=None,
-          diagnostics=None):
+          diagnostics=None, prepared=False):
     import workshop_lasers
-    release.verify(launch=True)
-    if TERRAIN.dlc:
-        release.verify_terrain(TERRAIN, CLIENT, SERVER)
-    if not TERRAIN.workshop_id:
-        native_mission_inputs()
-    mods = launch_mods()
-    workshop_lasers.verify_launch(mods)
-    setup()
-    settings()
     if running():
         print("Local world is already running.", flush=True)
         return
     if PROFILE_NAME == "main" and stable_fallback():
         raise RuntimeError("The original hunt is protected. Open the launcher to play its imported copy.")
+    if not prepared:
+        prepare_operation()
+    mods = launch_mods()
+    workshop_lasers.verify_launch(mods)
+    settings()
     session_id = session_id or uuid.uuid4().hex
     config = CONFIG.read_text(encoding="utf-8")
     expected_template = re.escape(TERRAIN.mission)

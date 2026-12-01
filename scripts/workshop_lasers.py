@@ -59,6 +59,11 @@ def preview_available(root, workshop):
     return True
 
 
+def matches_tested_pack(files):
+    return any(Path(name).name.casefold() == WORKSHOP_PBO and digest == TESTED_SHA256
+               for name, digest in files.items())
+
+
 def verify_pair(lock):
     workshop, companion = [], []
     for index, addon in enumerate(lock["mods"]):

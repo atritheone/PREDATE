@@ -24,7 +24,7 @@ from app_runtime import ROOT, command as helper_command, saves_directory
 RUNTIME = ROOT / "session-runtime"
 STATUS = RUNTIME / "status.json"
 MANAGER = RUNTIME / "manager.json"
-OPERATION_SETUP_VERSION = 13
+OPERATION_SETUP_VERSION = 15
 DELETE_SAVE_VERSION = 1
 EDIT_SAVE_VERSION = 1
 PLAY_TIME_CHECKPOINT_SECONDS = 30
@@ -65,22 +65,30 @@ def request(action, **values):
     if action in {"new", "continue"}:
         required["battleye_enabled"] = not world.diagnostic_runtime()
         if world.diagnostic_runtime(): required["game_runtime"] = world.runtime_name()
-    if action == "new" and ("setup" in values or "map" in values):
+    if action in {"new", "continue", "restore"}:
         required["operation_setup_version"] = OPERATION_SETUP_VERSION
-    elif action == "continue":
-        profile = values.get("profile") or store.preferences()["selected_world"]
-        if profile and maps.operation_terrain(store.metadata(profile)).workshop_id:
-            required["operation_setup_version"] = OPERATION_SETUP_VERSION
     elif action == "delete":
         required["delete_save_version"] = DELETE_SAVE_VERSION
     elif action == "edit":
         required["edit_save_version"] = EDIT_SAVE_VERSION
     if required:
         deadline = time.monotonic() + 2
+        retiring = False
         while True:
             current = state()
             if all(current.get(key) == value for key, value in required.items()):
                 break
+            if (not retiring and action in {"new", "continue", "restore"}
+                    and current.get("operation_setup_version", OPERATION_SETUP_VERSION) < OPERATION_SETUP_VERSION
+                    and current.get("phase") in {"idle", "suspended", "error"}
+                    and not current.get("session_id") and not (RUNTIME / "active-session.json").exists()
+                    and not any((RUNTIME / "requests").glob("*.json"))
+                    and not world.dayz_client_open() and not platform_win.find_processes("DayZServer_x64.exe")):
+                wait_result(request("quit"), timeout=8)
+                retiring = True
+                deadline = time.monotonic() + 10
+            if retiring and not manager_alive():
+                ensure_manager()
             if time.monotonic() >= deadline:
                 raise RuntimeError("An older PREDATE session is still running. Restart the session supervisor and try again.")
             time.sleep(0.1)
@@ -144,6 +152,7 @@ class Supervisor:
         self.command_sequence = 0
         self.connection_deadline = None
         self.last_backup = None
+        self.pending_versions = None
         self.data = {"phase": "idle", "message": "Ready to continue", "profile": None, "error": "",
                      "operation_setup_version": OPERATION_SETUP_VERSION, "can_delete_saves": True,
                      "delete_save_version": DELETE_SAVE_VERSION, "edit_save_version": EDIT_SAVE_VERSION,
@@ -176,10 +185,8 @@ class Supervisor:
     def result(self, command, ok=True, **values):
         store.atomic_json(RUNTIME / "results" / (command["id"] + ".json"), {"ok": ok, **values})
 
-    def configure(self, profile, validate=True):
+    def configure(self, profile):
         world.select_profile(profile)
-        if validate:
-            world.configure_operation_mods(profile)
 
     def client_alive(self):
         return bool(self.client and world.process_identity(self.client["pid"]) == self.client)
@@ -199,7 +206,6 @@ class Supervisor:
 
     def start_operation(self, profile, launcher_pid=None, diagnostics=None):
         store.existing_world_path(profile)
-        dlc_access.require_files(maps.operation_terrain(store.metadata(profile)).id)
         if self.profile and self.profile != profile:
             self.save_quit()
         if self.profile == profile and world.running() and self.client_alive():
@@ -223,6 +229,10 @@ class Supervisor:
             recovered = store.restore_snapshot(backup, store.metadata(profile)["name"] + " (recovered)")
             profile = recovered["id"]
             self.configure(profile)
+        self.publish("starting", "Checking for DayZ and mod updates...", profile=profile, session_id=None, error="")
+        versions = world.prepare_operation()
+        if self.cancel.is_set():
+            return
         self.profile = profile
         self.session_id = uuid.uuid4().hex
         self.play_time_checkpoint = 0
@@ -237,8 +247,8 @@ class Supervisor:
         self.pause_resuming = False
         self.pause_reconnect = False
         self.failed_server_exit_sent = False
+        self.pending_versions = versions
         self.publish("starting", "Preparing your operation...", profile=profile, session_id=self.session_id, error="")
-        world.setup()
         # A pre-launch recovery point is always taken from stopped stores.
         try:
             score_sessions.remember_history(ROOT / "backups", profile, world.PROFILE, store.atomic_json)
@@ -269,7 +279,7 @@ class Supervisor:
 
         try:
             world.start(self.session_id, progress=loading_progress,
-                        cancelled=self.cancel.is_set, on_started=open_client, diagnostics=diagnostics)
+                        cancelled=self.cancel.is_set, on_started=open_client, diagnostics=diagnostics, prepared=True)
             if self.cancel.is_set():
                 return
             if launched_at is None:
@@ -317,7 +327,7 @@ class Supervisor:
                 self.client = identity
                 store.atomic_json(RUNTIME / "active-session.json", {
                     "profile": self.profile, "session_id": self.session_id, "client": identity,
-                    "server": read_native(world.STATE)})
+                    "server": read_native(world.STATE), "pending_versions": self.pending_versions})
                 break
         self.handoff_client_focus(connected=False)
         return bool(self.client)
@@ -333,7 +343,7 @@ class Supervisor:
 
     def stop_server(self, reason):
         if not self.profile: return
-        self.configure(self.profile, validate=False)
+        self.configure(self.profile)
         if self.session_id: world_pause.resume(self.session_id)
         self.publish("stopping", "Saving the world and stopping its server...")
         if world.running():
@@ -367,6 +377,7 @@ class Supervisor:
                      backup=self.last_backup.name, grace_remaining=None, error="")
         self.client = None
         self.session_id = None
+        self.pending_versions = None
 
     def save_quit(self):
         if not self.profile:
@@ -376,7 +387,7 @@ class Supervisor:
             # In particular, do not validate stores retained after a failed
             # session merely because Save and Quit was requested again.
             return
-        self.configure(self.profile, validate=False)
+        self.configure(self.profile)
         # Retain the native actor hold while waking the process to service saves.
         if self.session_id: world_pause.resume(self.session_id)
         if self.client_alive():
@@ -417,7 +428,7 @@ class Supervisor:
         if self.session_id or self.client_alive() or (RUNTIME / "active-session.json").exists():
             raise RuntimeError("Save and quit the current hunt before deleting saves.")
         store.existing_world_path(profile)
-        self.configure(profile, validate=False)
+        self.configure(profile)
         if world.running():
             raise RuntimeError("Save and quit the current hunt before deleting saves.")
         store.delete_operation(profile)
@@ -465,7 +476,7 @@ class Supervisor:
                 profile = command["profile"]
                 if self.profile and self.profile != profile and world.running():
                     raise RuntimeError("Save and quit the current hunt before editing saves.")
-                self.configure(profile, validate=False)
+                self.configure(profile)
                 if world.running():
                     raise RuntimeError("Save and quit the current hunt before editing saves.")
                 store.edit_operation(profile, command["name"], command["loadout"], command["opponents"],
@@ -566,7 +577,7 @@ class Supervisor:
     def monitor(self):
         if not self.profile or not self.session_id: return
         if self.job and self.job.is_alive(): return
-        self.configure(self.profile, validate=False)
+        self.configure(self.profile)
         if not world.running():
             if not self.client_alive():
                 self.dispatch({'id':uuid.uuid4().hex, 'action':'quit'})
@@ -603,6 +614,12 @@ class Supervisor:
             self.dispatch({'id': uuid.uuid4().hex, 'action': 'quit', 'failure': str(error)})
             return
         if native.get("Players", 0) > 0:
+            if self.pending_versions and client.get("Phase") == "connected":
+                try:
+                    store.record_loaded_versions(self.profile, self.pending_versions)
+                except OSError as error:
+                    print(f"Could not record the loaded game and mod versions: {error}", flush=True)
+                self.pending_versions = None
             self.seen_connection = True
             self.disconnected_at = None
             self.publish("playing", "Operation running. Escape pauses the world.", grace_remaining=None)
@@ -623,7 +640,8 @@ class Supervisor:
         self.profile = active["profile"]
         self.session_id = active["session_id"]
         self.client = active["client"]
-        self.configure(self.profile, validate=False)
+        self.pending_versions = active.get("pending_versions")
+        self.configure(self.profile)
         # An interrupted owner may have suspended the server. Wake it with the
         # native actor hold intact; monitor_pause will restore the requested state.
         world_pause.resume(self.session_id)
@@ -654,7 +672,7 @@ class Supervisor:
             MANAGER.unlink(missing_ok=True)
 
     def retire_if_drained(self, identity, requests):
-        if (self.job is None or self.job.is_alive() or self.data["phase"] not in {"idle", "suspended"}
+        if (self.job is None or self.job.is_alive() or self.data["phase"] not in {"idle", "suspended", "error"}
                 or self.session_id or self.client_alive() or (RUNTIME / "active-session.json").exists()
                 or next(requests.glob("*.json"), None) is not None):
             return False

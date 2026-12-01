@@ -15,7 +15,7 @@ from zipfile import ZipFile
 
 import build
 from quad_nod_shadow_meshes import cross, shadow_parts, unit, validate_part
-from quad_nod_shadows import ADDON, ITEM, fingerprints, read_models
+from quad_nod_shadows import ADDON, ITEM, fingerprints, read_models, version_folder
 
 
 CONVERTER_REVISION = "e272780131dc10fe798bad321dca2c96894e993e"
@@ -136,16 +136,16 @@ def insert_shadow_lod(reader, data, mesh):
     except reader.ODOL_Error as error:
         raise ValueError(f"Could not read the installed quad NOD model: {error}") from error
     count = len(model.resolutions)
-    if (model.version != 54 or model.offset or model.failed_lods or model.bones != ["head", "rotate"]
+    if (model.version not in (54, 56) or model.offset or model.failed_lods or model.bones != ["head", "rotate"]
             or not any(value > SHADOW_RESOLUTION for value in model.resolutions)):
         raise ValueError("The installed quad NOD has an unsupported ODOL layout.")
     insert = next(i for i, value in enumerate(model.resolutions) if value > SHADOW_RESOLUTION)
     if SHADOW_RESOLUTION in model.resolutions:
         raise ValueError("The installed quad NOD already has a ShadowVolume LOD.")
 
-    # ODOL 54 model info keeps special LOD indices after the skeleton and masses.
+    # ODOL 56 adds four bytes before the shadow settings.
     model_info = 12 + 4 * count
-    shadow_source = model_info + 202
+    shadow_source = model_info + (206 if model.version == 56 else 202)
     stream.seek(shadow_source + 10)
     reader.read_skeleton(stream, model.version, len(data))
     stream.read(1)
@@ -251,11 +251,12 @@ def package_matches(mod, models, recipe, public_key, authority):
         return False
 
 
-def build_package(gear, mod, checkout=None):
+def build_package(gear, mod=None, checkout=None):
     build.require_closed_runtime()
     authority, public_key = build.local_signing_authority()
     assets = dict(read_models(gear))
     models = {name: hashlib.sha256(data).hexdigest() for name, data in assets.items()}
+    mod = mod if mod is not None else version_folder(build.ROOT, models)
     binarize = build.TOOLS / "Binarize"
     recipe = {
         "converter": CONVERTER_SHA256,
@@ -323,7 +324,7 @@ def install_if_available():
         print("Quad NOD shadow build skipped. Install Forward Operator Gear in Steam and rerun setup.", flush=True)
         return
     try:
-        build_package(gear, build.ROOT / "mods" / ("@" + ADDON))
+        build_package(gear)
     except (OSError, RuntimeError, ValueError, KeyError, EOFError, struct.error, subprocess.SubprocessError) as error:
         print(f"Quad NOD shadow build unavailable: {error}", flush=True)
         print("Hunts can use Forward Operator Gear's original models. Rerun setup to retry.", flush=True)
@@ -332,10 +333,11 @@ def install_if_available():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--converter", type=Path, help="Use an existing checkout of the pinned converter.")
-    parser.add_argument("--output", type=Path, default=build.ROOT / "mods" / ("@" + ADDON))
+    parser.add_argument("--output", type=Path)
     args = parser.parse_args()
     checkout = args.converter.resolve() if args.converter else None
-    build_package(build.WORKSHOP / ITEM / "Addons/Gear.pbo", args.output.resolve(), checkout)
+    gear = build.WORKSHOP / ITEM / "Addons/Gear.pbo"
+    build_package(gear, args.output.resolve() if args.output else None, checkout)
 
 
 if __name__ == "__main__":

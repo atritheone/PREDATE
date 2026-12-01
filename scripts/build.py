@@ -223,7 +223,7 @@ def stage_dependencies(dependencies, locked=None):
         for existing in target.rglob("*"):
             if existing.is_file() and existing.relative_to(target) not in source_files:
                 existing.unlink()
-        shutil.copytree(source, target, dirs_exist_ok=True, copy_function=copy_changed)
+        shutil.copytree(source, target, dirs_exist_ok=True, copy_function=shutil.copy2 if locked else copy_changed)
     install_dependency_keys(dependencies)
     print("Installed Workshop dependencies: " + ", ".join(dependencies), flush=True)
 
@@ -236,19 +236,7 @@ def install_dependency_keys(dependencies):
             copy_changed(key, keys / key.name)
 
 
-def stage_realism_mods():
-    if not release.LOCK.is_file():
-        return
-    locked = json.loads(release.LOCK.read_text())["dependencies"]
-    if not release.REALISM_MODS.keys() <= locked.keys():
-        return
-    missing = {name: item for name, item in release.REALISM_MODS.items()
-               if release.fingerprints(ROOT / "mods" / name) != locked[name]["files"]}
-    stage_dependencies(missing, locked)
-    install_dependency_keys(release.REALISM_MODS)
-
-
-def runtime():
+def stage_dayz_runtime(replace=()):
     require_closed_runtime()
     dest=ROOT/"runtime"
     dest.mkdir(exist_ok=True)
@@ -260,12 +248,17 @@ def runtime():
     for path in INSTALL.iterdir():
         if path.is_file() and path.suffix.lower() in (".exe",".dll",".txt",".xml",".gproj"):
             out=dest/path.name
-            if not out.exists() or out.stat().st_size != path.stat().st_size or out.stat().st_mtime_ns != path.stat().st_mtime_ns:
+            if (path.name in replace or not out.exists() or out.stat().st_size != path.stat().st_size
+                    or out.stat().st_mtime_ns != path.stat().st_mtime_ns):
                 shutil.copy2(path,out)
     (dest/"keys").mkdir(exist_ok=True)
     shutil.copytree(INSTALL/"battleye",dest/"battleye",dirs_exist_ok=True)
     for key in (INSTALL/"keys").glob("*.bikey"):
         shutil.copy2(key,dest/"keys"/key.name)
+
+
+def runtime():
+    stage_dayz_runtime()
     stage_dependencies(release.DEPENDENCIES)
 
 
@@ -455,8 +448,7 @@ def main():
         runtime()
         release.accept()
     else:
-        stage_realism_mods()
-        release.verify()
+        release.verify(refresh=True)
     if not args.candidate: mission()
     pack(candidate=args.candidate)
     if not args.candidate:

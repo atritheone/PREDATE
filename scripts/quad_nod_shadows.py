@@ -74,19 +74,30 @@ def fingerprints(archive):
     return {name: hashlib.sha256(data).hexdigest() for name, data in read_models(archive)}
 
 
+def version_folder(root, models):
+    version = hashlib.sha256(json.dumps(models, sort_keys=True).encode("utf-8")).hexdigest()
+    return root / "mods" / "quad-nod-versions" / version / ("@" + ADDON)
+
+
 def companion(root, mods):
-    folder = root / "mods" / ("@" + ADDON)
-    pbo = folder / "addons" / (ADDON + ".pbo")
-    signature = pbo.with_name(pbo.name + ".PredateLocal.bisign")
-    if not pbo.is_file() or not signature.is_file():
-        return None
-    try:
-        manifest = json.loads((folder / "models.json").read_text(encoding="utf-8"))
-        for mod in mods:
-            if mod.name != ITEM:
+    from release import workshop_source_id
+
+    for mod in mods:
+        if workshop_source_id(mod) != ITEM:
+            continue
+        try:
+            models = fingerprints(mod / "Addons/Gear.pbo")
+        except (OSError, ValueError, KeyError, EOFError, struct.error):
+            continue
+        for folder in (version_folder(root, models), root / "mods" / ("@" + ADDON)):
+            pbo = folder / "addons" / (ADDON + ".pbo")
+            signature = pbo.with_name(pbo.name + ".PredateLocal.bisign")
+            if not pbo.is_file() or not signature.is_file():
                 continue
-            if fingerprints(mod / "Addons/Gear.pbo") == manifest:
+            try:
+                manifest = json.loads((folder / "models.json").read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if models == manifest:
                 return folder
-    except (OSError, ValueError, KeyError, EOFError, struct.error):
-        return None
     return None

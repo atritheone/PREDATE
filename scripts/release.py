@@ -13,6 +13,7 @@ import maps
 STEAM = Path(r"C:\Program Files (x86)\Steam\steamapps")
 WORKSHOP = STEAM / "workshop/content/221100"
 CONSOLE_WORKSHOP = STEAM / "content/app_221100"
+WORKSHOP_VERSIONS = ROOT / "mods/workshop-versions"
 LOCK = ROOT / "config/release-lock.json"
 REALISM_MODS = {"@BetterSnapSounds": "2565724570", "@ReactiveRagdolls": "3824364587"}
 DEPENDENCIES = {"@CF": "1559212036", "@DabsFramework": "2545327648",
@@ -34,12 +35,14 @@ def workshop_terrain_paths(terrain, preferred=()):
     if not terrain.workshop_packages:
         return ()
     recorded = {Path(value).resolve() for value in preferred}
+    pinned = {path.name: path for path in sorted(recorded)
+              if path.is_relative_to(WORKSHOP_VERSIONS.resolve())}
     paths = []
     for item, _ in terrain.workshop_packages:
         subscribed = (WORKSHOP / item).resolve()
         console = (CONSOLE_WORKSHOP / f"item_{item}").resolve()
         options = (subscribed, console)
-        selected = next((path for path in options if path in recorded), None)
+        selected = pinned.get(item) or next((path for path in options if path in recorded), None)
         if selected is None:
             installed = [path for path in options if workshop_addons_ready(path)]
             if item == terrain.workshop_id:
@@ -70,6 +73,21 @@ def workshop_item_id(path):
     return None
 
 
+def workshop_source_id(path):
+    """Identify Steam downloads and explicitly selected Workshop copies."""
+    if path.parent == WORKSHOP.resolve() and path.name.isdecimal():
+        return path.name
+    if path.parent == CONSOLE_WORKSHOP.resolve() and path.name.startswith("item_"):
+        item = path.name.removeprefix("item_")
+        if item.isdecimal():
+            return item
+    return workshop_item_id(path)
+
+
+def record_fingerprint(record):
+    return hashlib.sha256(json.dumps(record, sort_keys=True).encode("utf-8")).hexdigest()
+
+
 def installed_realism_mod(value):
     path = Path(value).resolve()
     workshop_path = tuple(part.casefold() for part in path.parts[-5:-1])
@@ -79,24 +97,6 @@ def installed_realism_mod(value):
             return staged
     published_id = workshop_item_id(path)
     return next((ROOT / "mods" / name for name, item in REALISM_MODS.items() if item == published_id), None)
-
-
-def snapshot_matches(saved, current, map_id="chernarusplus"):
-    if saved == current:
-        return True
-    if not isinstance(saved, dict) or not isinstance(saved.get("dependencies"), dict) or not current:
-        return False
-    dependencies = saved["dependencies"]
-    added = {name: current["dependencies"][name] for name in REALISM_MODS
-             if name in current["dependencies"] and name not in dependencies}
-    saved, current = dict(saved), dict(current)
-    for entry in (saved, current):
-        for item in maps.TERRAINS.values():
-            if item.id != map_id: entry.pop(item.mission_lock, None)
-        packages = entry.pop("terrain_packages", {})
-        if map_id in packages:
-            entry["terrain_packages"] = {map_id: packages[map_id]}
-    return {**saved, "dependencies": dependencies | added} == current
 
 
 def digest(path):
@@ -236,20 +236,29 @@ def mod_version(folder):
         match = re.search(r'version\s*=\s*"([^"]+)"', cpp.read_text(errors="replace"))
         if match: return match[1]
     if folder.name == "@DabsFramework":
-        pbo = next(p for p in folder.rglob("*.pbo") if p.name.lower() == "scripts.pbo")
-        match = re.search(rb'DABSFRAMEWORK_([0-9_]+)', pbo.read_bytes())
-        if match: return match[1].decode().replace("_", ".")
+        pbo = next((p for p in folder.rglob("*.pbo") if p.name.lower() == "scripts.pbo"), None)
+        if pbo:
+            match = re.search(rb'DABSFRAMEWORK_([0-9_]+)', pbo.read_bytes())
+            if match: return match[1].decode().replace("_", ".")
     return "not declared; identified by file hashes"
 
 
-def collect(hash_file=None):
-    hash_file = hash_file or digest
+def executable_versions(*paths):
+    if not all(path.is_file() for path in paths):
+        raise RuntimeError("DayZ files are missing or incomplete. Finish updating DayZ and DayZ Server in Steam.")
+    quoted = ["'" + str(path).replace("'", "''") + "'" for path in paths]
+    command = "; ".join(f"(Get-Item -LiteralPath {path}).VersionInfo.FileVersion" for path in quoted)
+    output = subprocess.run(["powershell", "-NoProfile", "-Command", command],
+        capture_output=True, text=True, check=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    versions = output.stdout.splitlines()
+    if len(versions) != len(paths) or any(not re.fullmatch(r"\d+(?:\.\d+)+", value.strip()) for value in versions):
+        raise RuntimeError("DayZ files are missing or incomplete. Finish updating DayZ and DayZ Server in Steam.")
+    return tuple(value.strip() for value in versions)
+
+
+def engine_files(hash_file):
     server = STEAM / "common/DayZServer"
     client = STEAM / "common/DayZ"
-    tools = STEAM / "common/DayZ Tools/Bin"
-    version = subprocess.run(["powershell", "-NoProfile", "-Command",
-        f"(Get-Item -LiteralPath '{server / 'DayZServer_x64.exe'}').VersionInfo.FileVersion"],
-        capture_output=True, text=True, check=True).stdout.strip()
     native = {}
     for folder in ("addons", "dta"):
         native.update({folder + "/" + name: sha for name, sha in
@@ -257,9 +266,15 @@ def collect(hash_file=None):
     for p in server.iterdir():
         if p.is_file() and p.suffix.lower() in {".exe", ".dll", ".gproj"}:
             native[p.name] = hash_file(p)
-    return {"schema": 1, "dayz_version": version,
-            "server": native,
-            "client": {name: hash_file(client / name) for name in ("DayZ_x64.exe", "DayZDiag_x64.exe")},
+    return {"server": native,
+            "client": {name: hash_file(client / name) for name in ("DayZ_x64.exe", "DayZDiag_x64.exe")}}
+
+
+def collect(hash_file=None):
+    hash_file = hash_file or digest
+    tools = STEAM / "common/DayZ Tools/Bin"
+    version, = executable_versions(STEAM / "common/DayZServer/DayZServer_x64.exe")
+    return {"schema": 1, "dayz_version": version, **engine_files(hash_file),
             "tools": {name: hash_file(tools / name) for name in
                       ("PboUtils/FileBank.exe", "DsUtils/DSSignFile.exe", "DsUtils/DSCreateKey.exe")},
             "dependencies": {name: {"workshop_id": item, "version": mod_version(ROOT / "mods" / name),
@@ -268,7 +283,77 @@ def collect(hash_file=None):
                for item in maps.TERRAINS.values() if item.base_manifest}}
 
 
-def verify(*, launch=False):
+def native_mission_files(terrain, hash_file=digest):
+    manifest = ROOT / "source/mission" / terrain.base_manifest
+    source = STEAM / "common/DayZServer/mpmissions" / terrain.native_mission
+    files = json.loads(manifest.read_text())
+    if any(not (source / name).is_file() for name in files):
+        raise RuntimeError(f"{terrain.name} mission files are missing. Finish updating DayZ Server in Steam.")
+    return {name: hash_file(source / name) for name in files}
+
+
+def prepare_runtime(terrain, *, diagnostic):
+    """Use the current complete Steam installation without changing the source release lock."""
+    import build
+
+    server = STEAM / "common/DayZServer"
+    client = STEAM / "common/DayZ"
+    cache = LaunchFingerprints(ROOT / "session-runtime/launch-release-fingerprints.json")
+    hash_file = cache.fingerprint
+    active_client = client / ("DayZDiag_x64.exe" if diagnostic else "DayZ_x64.exe")
+    version, client_version = executable_versions(server / "DayZServer_x64.exe", active_client)
+    if version != client_version:
+        raise RuntimeError("DayZ and DayZ Server are on different versions. Finish updating both in Steam.")
+    engine = engine_files(hash_file)
+    if any(not any(name.startswith(folder + "/") and name.lower().endswith(".pbo")
+                   for name in engine["server"]) for folder in ("addons", "dta")):
+        raise RuntimeError("DayZ Server files are incomplete. Finish updating DayZ Server in Steam.")
+    runtime = ROOT / "runtime"
+    def runtime_mismatches():
+        return {name for name, expected in engine["server"].items()
+                if "/" not in name and (not (runtime / name).is_file() or hash_file(runtime / name) != expected)}
+    refresh = runtime_mismatches()
+    if refresh or any(not (runtime / name).is_dir() for name in ("addons", "dta", "mpmissions")):
+        build.stage_dayz_runtime(refresh)
+        if runtime_mismatches():
+            raise RuntimeError("DayZ Server changed while preparing the hunt. Finish the Steam update and retry.")
+
+    dependencies, changes = {}, {}
+    for name, item in DEPENDENCIES.items():
+        source, staged = WORKSHOP / item, ROOT / "mods" / name
+        installed = fingerprints(staged, hash_file=hash_file)
+        if source.is_dir():
+            if not workshop_addons_ready(source):
+                raise RuntimeError(f"Workshop update is incomplete for {name}. Finish downloading it in Steam.")
+            current = fingerprints(source, hash_file=hash_file)
+            if current != installed:
+                changes[name] = item
+        elif workshop_addons_ready(staged):
+            current = installed
+        else:
+            raise RuntimeError(f"Workshop dependency is missing: {name}. Finish downloading it in Steam.")
+        dependencies[name] = {"workshop_id": item, "files": current}
+    if changes:
+        build.stage_dependencies(changes, dependencies)
+        for name in changes:
+            if fingerprints(ROOT / "mods" / name, hash_file=hash_file) != dependencies[name]["files"]:
+                raise RuntimeError(f"Workshop update changed while preparing {name}. Finish the update in Steam and retry.")
+
+    map_files = {}
+    if terrain.dlc:
+        for side, base in (("client", client), ("server", server)):
+            files = fingerprints(base / terrain.id, {".pbo", ".ebo", ".bisign"}, hash_file)
+            if not any(Path(name).suffix in {".pbo", ".ebo"} for name in files):
+                raise RuntimeError(f"{terrain.name} needs its {terrain.dlc} map files. Finish the DayZ download in Steam.")
+            map_files[side] = files
+    mission = native_mission_files(terrain, hash_file) if terrain.base_manifest else None
+    cache.save()
+    return {"dayz": version, "fingerprint": record_fingerprint({
+        **engine, "dependencies": dependencies, "map_files": map_files, "mission": mission,
+    })}, mission
+
+
+def verify(*, launch=False, refresh=False):
     if not LOCK.exists():
         raise RuntimeError("No release lock. Review installed versions, then run py -3 scripts/build.py --accept-dependency-update.")
     expected = json.loads(LOCK.read_text())
@@ -281,27 +366,40 @@ def verify(*, launch=False):
             wanted.update({base / name: sha for name, sha in entries.items()})
         for name, info in expected["dependencies"].items():
             wanted.update({ROOT / "mods" / name / part: sha for part, sha in info["files"].items()})
+        wanted.update({ROOT / "runtime" / name: sha for name, sha in expected["server"].items() if "/" not in name})
 
         def hash_file(path):
             return cache.fingerprint(path, wanted.get(path))
 
-        actual = collect(hash_file)
     else:
-        actual = collect()
+        hash_file = digest
+    actual = collect(hash_file)
     changes = [key for key in actual if actual[key] != expected.get(key)]
-    if changes:
+    if changes and (not refresh or changes != ["dependencies"]):
         raise RuntimeError("Release inputs changed: " + ", ".join(changes) +
                            ". Review updates explicitly; the build has not replaced dependencies.")
     # Runtime executable/DLL copies must match the locked Steam installation too.
+    runtime_changes = []
     for name, sha in expected["server"].items():
         if "/" in name:
             continue
         path = ROOT / "runtime" / name
-        actual_hash = cache.fingerprint(path, sha) if launch else digest(path)
+        actual_hash = hash_file(path) if path.is_file() else None
         if actual_hash != sha:
-            raise RuntimeError(f"Runtime does not match the release lock: {name}")
+            if not refresh:
+                raise RuntimeError(f"Runtime does not match the release lock: {name}")
+            runtime_changes.append(name)
     if launch:
         cache.save()
+    if changes or runtime_changes:
+        import build
+
+        repairs = {name: item for name, item in DEPENDENCIES.items()
+                   if actual["dependencies"][name] != expected["dependencies"][name]}
+        build.stage_dependencies(repairs, expected["dependencies"])
+        if runtime_changes:
+            build.stage_dayz_runtime(runtime_changes)
+        return verify(launch=launch)
     return expected
 
 

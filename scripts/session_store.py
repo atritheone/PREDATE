@@ -96,30 +96,32 @@ def validate_mods(values):
             raise ValueError(f"PREDATE already loads this standard mod: {value}")
 
 
-def verify_operation_mods(profile):
+def record_loaded_versions(profile, versions):
     info = metadata(profile)
-    terrain = maps.operation_terrain(info)
-    cache = release.LaunchFingerprints(ROOT / "session-runtime" / "launch-operation-fingerprints.json")
-    verified = verify_saved_mods(info, terrain, cache)
-    workshop_lasers.verify_pair(verified)
-    cache.save()
-    if 'mod_lock' not in info:
-        info['mod_lock'] = verified
-        atomic_json(world_path(profile)/'operation.json', info)
-    return verified
+    if any(info.get(key) != value for key, value in versions.items()):
+        atomic_json(world_path(profile) / "operation.json", info | versions)
 
 
-def verify_saved_mods(operation, terrain, cache=None):
+def verify_saved_mods(operation, terrain):
     mods = operation["extra_mods"]
+    lock = operation.get("mod_lock")
+    cache = release.LaunchFingerprints(ROOT / "session-runtime" / "launch-operation-fingerprints.json")
+    recorded, verified = mod_presets.verify(mods, lock, cache, terrain=terrain)
     if terrain.workshop_id:
-        issue = release.workshop_terrain_issue(terrain, mods)
+        paths = {Path(mod["path"]) for mod in verified["mods"]}
+        issue = release.workshop_terrain_issue(terrain, paths)
         if issue:
             raise ValueError(issue)
-        paths = {Path(value).resolve() for value in mods}
-        if not operation.get("mod_lock") or not paths.issuperset(release.workshop_terrain_paths(terrain, mods)):
+        if not paths.issuperset(release.workshop_terrain_paths(terrain, paths)):
             raise ValueError(f"This {terrain.name} hunt is missing its recorded Workshop terrain or navigation fix.")
-    validate_mods(mod_presets.optional_paths(mods))
-    return mod_presets.verify(mods, operation.get("mod_lock"), cache, terrain=terrain)
+    core = {(ROOT / "mods" / name).resolve() for name in (*release.DEPENDENCIES, "@Predate")}
+    for entry in recorded["mods"]:
+        path = Path(entry["path"])
+        if path in core and release.installed_realism_mod(path) is None:
+            raise ValueError(f"PREDATE already loads this standard mod: {path}")
+    workshop_lasers.verify_pair(verified)
+    cache.save()
+    return recorded, verified
 
 
 def save_preferences(values):
@@ -403,7 +405,7 @@ def edit_operation(profile, name, loadout, opponents, spawn, setup):
 
 def create_operation(name, profile=None, extra_mods=None, hunt_defaults=True, player_loadout='m4a1',
                      opponent_count=1, footprints=True, spawn=None, setup=None, require_modern_gear=False,
-                     map_id=maps.DEFAULT_MAP, randomize_operators=False):
+                     map_id=maps.DEFAULT_MAP, randomize_operators=False, recorded_mod_lock=None):
     import operation_setup
     import world
     name = name.strip()
@@ -417,8 +419,10 @@ def create_operation(name, profile=None, extra_mods=None, hunt_defaults=True, pl
     rules = operation_setup.config(setup, map_id) if setup is not None else {}
     if kit and kit.get("PlayerPreset") and not rules.get("HasCustomInventory"):
         raise ValueError("Workshop starting kits require a loadout from New Operation")
-    mods = preferences()["extra_mods"] if extra_mods is None else mod_presets.optional_paths(extra_mods)
-    if terrain.workshop_id:
+    mods = preferences()["extra_mods"] if extra_mods is None else extra_mods
+    if recorded_mod_lock is None:
+        mods = mod_presets.optional_paths(mods)
+    if terrain.workshop_id and recorded_mod_lock is None:
         issue = release.workshop_terrain_issue(terrain, mods)
         if issue:
             raise ValueError(issue)
@@ -427,7 +431,6 @@ def create_operation(name, profile=None, extra_mods=None, hunt_defaults=True, pl
         mods = [*(str(package) for package in packages),
                 *(value for value in mods if Path(value).resolve() not in packages
                   and release.workshop_item_id(Path(value)) not in workshop_ids)]
-    validate_mods(mods)
     custom_classes = {item["ClassName"] for item in rules.get("PlayerInventory", [])}
     uses_workshop_gear = any(item["id"] in custom_classes for item in loadouts.modern_data()["Catalog"])
     kit_requirements = loadouts.modern_data()["Equipment"] if require_modern_gear or uses_workshop_gear else kit
@@ -440,17 +443,14 @@ def create_operation(name, profile=None, extra_mods=None, hunt_defaults=True, pl
         configured = {Path(value).resolve() for value in mods}
         pair = workshop_lasers.ready_pair(ROOT, loadouts.WORKSHOP)
         mods = [*mods, *(str(pack) for pack in pair if pack.resolve() not in configured)]
-    cache = release.LaunchFingerprints(ROOT / "session-runtime" / "launch-operation-fingerprints.json")
-    mod_lock = mod_presets.capture(mods, cache, terrain=terrain)
-    workshop_lasers.verify_pair(mod_lock)
-    cache.save()
+    mod_lock, resolved = verify_saved_mods({"extra_mods": mods, "mod_lock": recorded_mod_lock}, terrain)
     profile = profile or new_id()
     target = world_path(profile)
     if target.exists(): raise ValueError("That operation already exists; its saved data was retained")
     if map_id == maps.DEFAULT_MAP: world.select_profile(profile)
     else: world.select_profile(profile, map_id)
     if terrain.workshop_id:
-        world.setup(workshop_lock=mod_lock)
+        world.setup(workshop_lock=resolved)
     else:
         world.setup()
     if hunt_defaults:
@@ -510,9 +510,10 @@ def snapshot(profile, session_id="", reason="manual"):
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
     target = folder / f"{profile}-session-{stamp}.zip"
     staging = target.with_suffix(".partial")
-    manifest = {"schema": SCHEMA, "operation": metadata(profile), "session_id": session_id,
+    operation = metadata(profile)
+    manifest = {"schema": SCHEMA, "operation": operation, "session_id": session_id,
                 "reason": reason, "created": datetime.now(timezone.utc).isoformat(),
-                "release": read_json(ROOT / "config/release-lock.json"), "files": {}}
+                "release": operation.get("runtime_version") or read_json(release.LOCK), "files": {}}
     with zipfile.ZipFile(staging, "w", zipfile.ZIP_DEFLATED, compresslevel=1) as archive:
         for path, name in save_files(profile):
             payload = path.read_bytes()
@@ -569,7 +570,9 @@ def read_snapshot_entry(archive, name):
 
 def backups():
     result = []
-    for path in sorted((ROOT / "backups").glob("*-session-*.zip"), reverse=True):
+    folder = ROOT / "backups"
+    snapshots = [*folder.glob("*-session-*.zip"), *folder.glob("*-workshop-update-*.zip")]
+    for path in snapshots:
         try:
             with zipfile.ZipFile(path) as archive: info = json.loads(archive.read("manifest.json"))
             operation = info["operation"]
@@ -590,14 +593,9 @@ def restore_snapshot(filename, name):
     if Path(filename).name != filename: raise ValueError("Select a backup from the backup list")
     path = ROOT / "backups" / filename
     manifest = validate_snapshot(path)
-    current = read_json(ROOT / "config/release-lock.json")
     terrain = maps.operation_terrain(manifest["operation"])
-    if not release.snapshot_matches(manifest["release"], current, terrain.id):
-        raise ValueError("This snapshot requires a different game/dependency release; its files were retained")
-    cache = release.LaunchFingerprints(ROOT / "session-runtime" / "launch-operation-fingerprints.json")
-    restored_mod_lock = verify_saved_mods(manifest["operation"], terrain, cache)
-    cache.save()
-    info = create_operation(name, extra_mods=manifest["operation"]["extra_mods"], hunt_defaults=False, map_id=terrain.id)
+    info = create_operation(name, extra_mods=manifest["operation"]["extra_mods"], hunt_defaults=False,
+                            map_id=terrain.id, recorded_mod_lock=manifest["operation"].get("mod_lock"))
     base = world_path(info["id"])
     info["kind"] = "restoring"
     atomic_json(base / "operation.json", info)
@@ -617,7 +615,9 @@ def restore_snapshot(filename, name):
     info["extra_mods"] = manifest["operation"]["extra_mods"]
     if "spawn_selection" in manifest["operation"]:
         info["spawn_selection"] = manifest["operation"]["spawn_selection"]
-    info['mod_lock'] = restored_mod_lock
+    for key in ("mod_lock", "runtime_version"):
+        if key in manifest["operation"]:
+            info[key] = manifest["operation"][key]
     info["restored_from"] = filename
     inherited = saved_play_seconds(base)
     info["play_time_offset"] = inherited

@@ -69,6 +69,10 @@ function errorMessage(error: unknown, fallback: string): string {
     .replace(/^Error invoking remote method '[^']+': Error: /, '')
     .trim()
   if (message === 'Steam is not running. Open Steam, then try again.') return message
+  if (/^DayZ and DayZ Server are on different versions|^DayZ(?: Server)? files are (?:missing|incomplete)|^DayZ Server changed while preparing|^Workshop (?:update|dependency)/i.test(message))
+    return message
+  if (/^MutatedMods Lasers changed on Steam/i.test(message))
+    return 'The laser mod update needs a matching PREDATE compatibility addon.'
   if (/^(?:Sakhal|Nasdara) (?:requires|needs its|map files differ)/.test(message)) return message
   if (/^Lux(?: needs|Redux is missing)/.test(message)) return message
   if (/^DayZ is already open|^This world's server was started separately/i.test(message))
@@ -83,12 +87,12 @@ function errorMessage(error: unknown, fallback: string): string {
   if (/^Mod folder must contain/i.test(message)) return 'Choose a valid mod folder.'
   if (/^Additional mod is selected more than once/i.test(message))
     return 'That mod is already added.'
+  if (/^Recorded Workshop version is unavailable|^The local Workshop copy is damaged/i.test(message))
+    return 'A recorded mod version is unavailable. Restore that version to continue this hunt.'
   if (
-    /^Mod content changed|^This operation.s mod (?:preset|order or folders) changed/i.test(message)
+    /^This operation.s mod (?:preset|order or folders) changed/i.test(message)
   )
-    return 'The mods for this hunt have changed. Restore the previous mods or start a new hunt.'
-  if (/^This snapshot requires a different game/i.test(message))
-    return 'This backup was made with a different version of the game.'
+    return 'This hunt needs a different mod version. Your save is safe. Restore the recorded version or wait for a compatible update.'
   if (/^An older PREDATE session/i.test(message))
     return 'Restart your computer, then reopen PREDATE and try again.'
 
